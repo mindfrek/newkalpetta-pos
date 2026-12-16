@@ -1057,6 +1057,7 @@
     let discountType = 'flat'; // 'flat' (₹) or 'percent' (%)
     let customBillNote = '';
     let customOrderNumberOverride = '';
+    let lastPreviewedOrder = null;
 
     // Hardware Printer State
     let printerMode = 'system'; // 'system' | 'bluetooth' | 'usb'
@@ -1541,6 +1542,7 @@
         showToast('Add at least one item to preview the bill', 'error');
         return;
       }
+      lastPreviewedOrder = snapshot;
       const html = generateThermalReceiptHTML(snapshot);
       document.getElementById('modal-receipt-container').innerHTML = html;
       document.getElementById('printable-receipt-area').innerHTML = html;
@@ -1555,6 +1557,7 @@
       }
 
       const completedOrder = buildCurrentOrderSnapshot();
+      lastPreviewedOrder = completedOrder;
       orderHistory.unshift(completedOrder);
       persistOrders();
 
@@ -2328,10 +2331,14 @@
     }
 
     async function printReceiptNow(explicitOrder = null) {
-      const orderToPrint = explicitOrder || buildCurrentOrderSnapshot();
+      const currentSnapshot = buildCurrentOrderSnapshot();
+      const orderToPrint = explicitOrder
+        || (currentSnapshot.items.length > 0 ? currentSnapshot : lastPreviewedOrder)
+        || currentSnapshot;
+
       if (orderToPrint.items.length === 0) {
-        orderToPrint.items = [{ name: 'Chicken Steamed Momos', qty: 1, price: 110, note: '' }];
-        orderToPrint.totals = { subtotal: 110, discountAmount: 0, extraCharge: 0, gstRate: 0, gstAmount: 0, grandTotal: 110 };
+        showToast('No items on receipt to print!', 'error');
+        return;
       }
 
       document.getElementById('printable-receipt-area').innerHTML = generateThermalReceiptHTML(orderToPrint);
@@ -2580,6 +2587,7 @@
     function reprintPastOrder(index) {
       const order = orderHistory[index];
       if (!order) return;
+      lastPreviewedOrder = order;
       const html = generateThermalReceiptHTML(order);
       document.getElementById('modal-receipt-container').innerHTML = html;
       document.getElementById('printable-receipt-area').innerHTML = html;
