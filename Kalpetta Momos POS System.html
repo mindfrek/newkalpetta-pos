@@ -1,0 +1,2399 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Kalpetta Momos POS — Billing, Receipt Designer & Printer Setup</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter & JetBrains Mono for thermal receipt accuracy -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet" />
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            brand: {
+              50: '#fff7ed',
+              100: '#ffedd5',
+              500: '#f97316',
+              600: '#ea580c',
+              700: '#c2410c',
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    /* Custom scrollbar for clean POS touch terminals */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: rgba(156, 163, 175, 0.4); border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(156, 163, 175, 0.6); }
+
+    /* Mobile-first touch & safe-area ergonomics */
+    html, body {
+      touch-action: manipulation;
+      -webkit-tap-highlight-color: transparent;
+      overflow-x: hidden;
+    }
+    button, [role="button"], input, select, textarea {
+      touch-action: manipulation;
+    }
+    .safe-bottom {
+      padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+    }
+    .safe-drawer-bottom {
+      padding-bottom: max(1rem, env(safe-area-inset-bottom));
+    }
+
+    /* Thermal Receipt Paper Styling */
+    .receipt-paper {
+      background: #ffffff;
+      color: #111827;
+      font-family: 'JetBrains Mono', monospace;
+      box-shadow: 0 10px 30px -5px rgba(0, 0, 0, 0.25);
+      transition: width 0.25s ease, font-size 0.2s ease;
+    }
+    .receipt-58mm { width: 270px; }
+    .receipt-80mm { width: 350px; }
+
+    /* Print Media Query for Real Thermal Printers (58mm / 80mm / A4 fallback) */
+    @media print {
+      body * {
+        visibility: hidden !important;
+      }
+      #printable-receipt-area, #printable-receipt-area * {
+        visibility: visible !important;
+      }
+      #printable-receipt-area {
+        position: fixed !important;
+        left: 0 !important;
+        top: 0 !important;
+        margin: 0 !important;
+        padding: 4mm !important;
+        box-shadow: none !important;
+        width: var(--print-width, 80mm) !important;
+        background: #fff !important;
+        color: #000 !important;
+      }
+      @page {
+        margin: 0;
+      }
+    }
+  </style>
+</head>
+<body class="bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-sans antialiased selection:bg-orange-500 selection:text-white">
+
+  <!-- Toast Notification Banner (Replaces alert) -->
+  <div id="toast-container" class="fixed top-4 right-4 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <!-- Main POS App Wrapper -->
+  <div class="min-h-screen flex flex-col pb-24 lg:pb-0">
+
+    <!-- Top Navigation Bar -->
+    <header class="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-3 sm:px-4 py-2.5 flex items-center justify-between gap-2 sticky top-0 z-30 shadow-sm">
+      <!-- Shop Identity -->
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-10 h-10 shrink-0 rounded-xl bg-gradient-to-br from-orange-500 to-red-600 flex items-center justify-center text-white font-extrabold text-xl shadow-md">
+          🥟
+        </div>
+        <div class="min-w-0">
+          <div class="flex items-center gap-1.5">
+            <h1 id="header-shop-name" class="font-extrabold text-sm sm:text-lg tracking-tight leading-none truncate">Wayanad Momo House</h1>
+            <span class="hidden sm:inline-block px-2 py-0.5 text-[11px] font-semibold rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800 whitespace-nowrap">
+              ● Offline Ready
+            </span>
+          </div>
+          <p class="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate" id="header-sub-info">Kalpetta, Wayanad • <span id="live-clock"></span></p>
+        </div>
+      </div>
+
+      <!-- Desktop Primary POS Module Switcher (hidden on mobile, moved to bottom bar) -->
+      <nav class="hidden lg:flex items-center bg-slate-100 dark:bg-slate-800 p-1 rounded-xl overflow-x-auto max-w-full">
+        <button onclick="switchTab('pos')" id="nav-pos" class="nav-btn flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-sm font-semibold transition bg-white dark:bg-slate-700 text-orange-600 dark:text-orange-400 shadow-sm whitespace-nowrap min-h-[44px]">
+          <i data-lucide="shopping-bag" class="w-4 h-4"></i> POS Billing
+        </button>
+        <button onclick="switchTab('bill-editor')" id="nav-bill-editor" class="nav-btn flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-sm font-semibold transition text-slate-600 dark:text-slate-300 hover:text-slate-900 whitespace-nowrap min-h-[44px]">
+          <i data-lucide="receipt" class="w-4 h-4"></i> Bill Editor & Logo
+        </button>
+        <button onclick="switchTab('printer')" id="nav-printer" class="nav-btn flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-sm font-semibold transition text-slate-600 dark:text-slate-300 hover:text-slate-900 whitespace-nowrap min-h-[44px]">
+          <i data-lucide="printer" class="w-4 h-4"></i> Printer Setup
+          <span id="printer-dot" class="w-2 h-2 rounded-full bg-amber-500"></span>
+        </button>
+        <button onclick="switchTab('menu-mgr')" id="nav-menu-mgr" class="nav-btn flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-sm font-semibold transition text-slate-600 dark:text-slate-300 hover:text-slate-900 whitespace-nowrap min-h-[44px]">
+          <i data-lucide="utensils" class="w-4 h-4"></i> Menu Manager
+        </button>
+        <button onclick="switchTab('reports')" id="nav-reports" class="nav-btn flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-sm font-semibold transition text-slate-600 dark:text-slate-300 hover:text-slate-900 whitespace-nowrap min-h-[44px]">
+          <i data-lucide="bar-chart-3" class="w-4 h-4"></i> Sales & History
+        </button>
+      </nav>
+
+      <!-- Right Controls: Theme Toggle & Quick Printer Status -->
+      <div class="flex items-center gap-2 shrink-0">
+        <button onclick="switchTab('printer')" id="quick-printer-badge" class="hidden xl:flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:border-orange-500 transition min-h-[44px]">
+          <i data-lucide="bluetooth" class="w-3.5 h-3.5 text-orange-500"></i>
+          <span id="quick-printer-label">System Print (80mm)</span>
+        </button>
+        <button onclick="toggleTheme()" title="Toggle Dark/Light Theme" aria-label="Toggle Dark/Light Theme" class="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 transition">
+          <i data-lucide="sun" class="w-4 h-4 hidden dark:block text-amber-400"></i>
+          <i data-lucide="moon" class="w-4 h-4 block dark:hidden text-slate-700"></i>
+        </button>
+      </div>
+    </header>
+
+    <!-- =================================================================== -->
+    <!-- TAB 1: POS BILLING & ORDER SCREEN                                   -->
+    <!-- =================================================================== -->
+    <main id="tab-pos" class="tab-view flex-1 grid grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-4 p-3 sm:p-4 max-w-[1600px] w-full mx-auto">
+
+      <!-- Left Column: Menu Categories, Search & Item Grid (7 cols on lg) -->
+      <section class="lg:col-span-7 xl:col-span-8 flex flex-col gap-3">
+        <!-- Search & Quick Add Item Bar -->
+        <div class="bg-white dark:bg-slate-900 p-2.5 sm:p-3 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+          <div class="relative flex-1">
+            <i data-lucide="search" class="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"></i>
+            <input type="text" id="menu-search" oninput="renderMenuGrid()" placeholder="Search momos, fried, lime juice..." class="w-full pl-10 pr-4 py-3 rounded-xl bg-slate-100 dark:bg-slate-800 border border-transparent focus:border-orange-500 focus:bg-white dark:focus:bg-slate-900 outline-none text-sm min-h-[44px] transition" />
+          </div>
+          <button onclick="openQuickCustomItemModal()" class="flex items-center justify-center gap-1.5 px-4 py-3 rounded-xl bg-slate-900 dark:bg-slate-700 hover:bg-orange-600 text-white text-sm font-semibold transition shadow-sm min-h-[44px] whitespace-nowrap">
+            <i data-lucide="plus-circle" class="w-4 h-4"></i> Quick Custom Item
+          </button>
+        </div>
+
+        <!-- Horizontal Scrollable Category Tabs -->
+        <div id="category-tabs" class="flex items-center gap-2 overflow-x-auto pb-1 -mx-1 px-1">
+          <!-- Populated dynamically -->
+        </div>
+
+        <!-- Menu Item Cards Grid -->
+        <div id="menu-grid" class="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-2.5 sm:gap-3 lg:overflow-y-auto lg:max-h-[calc(100vh-235px)] pr-0.5">
+          <!-- Populated dynamically -->
+        </div>
+      </section>
+
+      <!-- Mobile Backdrop for Cart & Checkout Slide-Up Drawer -->
+      <div id="mobile-cart-backdrop" onclick="toggleMobileCart(false)" class="fixed inset-0 z-40 bg-black/60 backdrop-blur-xs hidden lg:hidden transition-opacity"></div>
+
+      <!-- Right Column / Mobile Full-Screen Cart & Checkout Panel -->
+      <section id="cart-checkout-panel" class="fixed lg:static inset-0 lg:inset-auto z-50 lg:z-auto translate-y-full lg:translate-y-0 transition-transform duration-300 ease-out lg:col-span-5 xl:col-span-4 bg-white dark:bg-slate-900 rounded-none lg:rounded-2xl lg:border border-slate-200 dark:border-slate-800 shadow-2xl lg:shadow-md flex flex-col h-[100dvh] lg:h-auto lg:max-h-[calc(100vh-92px)] lg:sticky lg:top-[76px]">
+
+        <!-- Mobile Top Bar (Sticky) -->
+        <div class="shrink-0 bg-white dark:bg-slate-900 flex lg:hidden items-center justify-between px-4 py-3 border-b border-slate-200 dark:border-slate-800">
+          <button onclick="toggleMobileCart(false)" class="flex items-center gap-1.5 text-sm font-extrabold text-orange-600 dark:text-orange-400 min-h-[40px] px-2">
+            <i data-lucide="arrow-left" class="w-5 h-5"></i> Back to Menu
+          </button>
+          <span class="text-sm font-extrabold">Order #<span id="mobile-drawer-order-num">1001</span></span>
+          <button onclick="clearCart()" class="text-xs font-bold px-3 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 text-rose-600">
+            Clear
+          </button>
+        </div>
+
+        <!-- Scrollable Middle Container on Mobile (Order Type + Items + Discount/GST) -->
+        <div class="flex-1 overflow-y-auto flex flex-col">
+
+          <!-- Order Type & Table Selector -->
+          <div class="p-3.5 border-b border-slate-200 dark:border-slate-800 space-y-2.5">
+            <div class="hidden lg:flex items-center justify-between gap-2">
+              <span class="text-xs font-bold uppercase tracking-wider text-slate-400">Order # <span id="current-order-number" class="text-slate-900 dark:text-white font-mono">1001</span></span>
+              <div class="flex items-center gap-1.5">
+                <button onclick="toggleMobileCart(false); openBillEditorForCurrentOrder();" class="text-xs font-semibold px-3 py-2 rounded-xl bg-orange-50 dark:bg-orange-950/50 text-orange-600 dark:text-orange-400 hover:bg-orange-100 transition flex items-center gap-1 min-h-[40px]">
+                  <i data-lucide="edit-3" class="w-3.5 h-3.5"></i> Edit Bill
+                </button>
+                <button onclick="clearCart()" class="text-xs font-semibold px-3 py-2 rounded-xl bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 hover:bg-rose-100 transition min-h-[40px]">
+                  Clear
+                </button>
+              </div>
+            </div>
+
+            <!-- Mobile Edit Bill Shortcut -->
+            <div class="flex lg:hidden items-center justify-between">
+              <span class="text-xs font-bold text-slate-400">ORDER TYPE & TABLE</span>
+              <button onclick="toggleMobileCart(false); openBillEditorForCurrentOrder();" class="text-xs font-bold px-3 py-1.5 rounded-lg bg-orange-50 dark:bg-orange-950/50 text-orange-600 dark:text-orange-400 flex items-center gap-1">
+                <i data-lucide="edit-3" class="w-3.5 h-3.5"></i> Edit Bill / Logo
+              </button>
+            </div>
+
+            <!-- Order Type Buttons -->
+            <div class="grid grid-cols-3 gap-1.5 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl">
+              <button onclick="setOrderType('Dine-in')" id="otype-Dine-in" class="otype-btn py-2 rounded-lg text-xs font-bold transition bg-white dark:bg-slate-700 text-orange-600 dark:text-orange-400 shadow-sm min-h-[40px]">
+                🍽️ Dine-in
+              </button>
+              <button onclick="setOrderType('Takeaway')" id="otype-Takeaway" class="otype-btn py-2 rounded-lg text-xs font-bold transition text-slate-600 dark:text-slate-300 min-h-[40px]">
+                🛍️ Takeaway
+              </button>
+              <button onclick="setOrderType('Delivery')" id="otype-Delivery" class="otype-btn py-2 rounded-lg text-xs font-bold transition text-slate-600 dark:text-slate-300 min-h-[40px]">
+                🛵 Delivery
+              </button>
+            </div>
+
+            <!-- Table / Customer Detail Row -->
+            <div id="table-selector-row" class="flex items-center gap-2">
+              <span class="text-xs font-semibold text-slate-500 whitespace-nowrap">Table:</span>
+              <div class="grid grid-cols-4 gap-1.5 flex-1">
+                <button onclick="setTable('Table 1')" class="tbl-btn py-1.5 rounded-lg text-xs font-semibold border border-orange-500 bg-orange-50 dark:bg-orange-950/40 text-orange-600 min-h-[38px]">Table 1</button>
+                <button onclick="setTable('Table 2')" class="tbl-btn py-1.5 rounded-lg text-xs font-semibold border border-slate-200 dark:border-slate-700 min-h-[38px]">Table 2</button>
+                <button onclick="setTable('Table 3')" class="tbl-btn py-1.5 rounded-lg text-xs font-semibold border border-slate-200 dark:border-slate-700 min-h-[38px]">Table 3</button>
+                <button onclick="setTable('Counter')" class="tbl-btn py-1.5 rounded-lg text-xs font-semibold border border-slate-200 dark:border-slate-700 min-h-[38px]">Counter</button>
+              </div>
+            </div>
+
+            <div id="customer-note-row" class="hidden">
+              <input type="text" id="customer-name-input" placeholder="Customer Name / Phone / Delivery Address..." class="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs outline-none border border-transparent focus:border-orange-500 min-h-[40px]" />
+            </div>
+          </div>
+
+          <!-- Cart Items List -->
+          <div id="cart-items-container" class="flex-1 p-3.5 space-y-2.5 min-h-[120px]">
+            <!-- Populated dynamically -->
+          </div>
+
+          <!-- Discount, Tax & Extra Charges -->
+          <div class="p-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/60 space-y-2.5">
+            <div class="grid grid-cols-2 gap-2">
+              <div class="flex items-center bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-2.5 py-1 min-h-[40px]">
+                <span class="text-xs font-semibold text-slate-500 mr-1.5">Disc:</span>
+                <input type="number" id="discount-value" min="0" value="0" oninput="updateTotals()" class="w-full bg-transparent text-sm font-bold outline-none" />
+                <button onclick="toggleDiscountType()" id="discount-type-btn" class="px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-700 text-xs font-bold text-orange-600">₹</button>
+              </div>
+
+              <div class="flex items-center justify-between bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-2.5 py-1 min-h-[40px]">
+                <span class="text-xs font-semibold text-slate-500">GST:</span>
+                <select id="gst-rate-select" onchange="updateTotals()" class="bg-transparent text-xs font-bold outline-none cursor-pointer">
+                  <option value="0">0% (Exempt)</option>
+                  <option value="5">5% GST</option>
+                  <option value="12">12% GST</option>
+                  <option value="18">18% GST</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="flex items-center justify-between text-xs text-slate-500">
+              <div class="flex items-center gap-1.5">
+                <span>Packing / Extra (₹):</span>
+                <input type="number" id="extra-charge-input" min="0" value="0" oninput="updateTotals()" class="w-20 px-2 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white outline-none" />
+              </div>
+              <div>Subtotal: <span id="cart-subtotal" class="font-bold text-slate-800 dark:text-slate-200">₹0.00</span></div>
+            </div>
+
+            <div class="space-y-1 text-xs border-t border-dashed border-slate-300 dark:border-slate-700 pt-2">
+              <div class="flex justify-between text-slate-500">
+                <span>Discount</span>
+                <span id="cart-discount-display" class="text-emerald-600 font-semibold">- ₹0.00</span>
+              </div>
+              <div class="flex justify-between text-slate-500">
+                <span id="cart-gst-label">GST (0%)</span>
+                <span id="cart-gst-display">₹0.00</span>
+              </div>
+            </div>
+          </div>
+
+        </div>
+
+        <!-- Sticky Bottom Checkout Footer (Always Visible Above Android Nav Bar) -->
+        <div class="shrink-0 p-3.5 pb-6 lg:pb-3.5 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-b-none lg:rounded-b-2xl space-y-2.5 shadow-[0_-4px_16px_rgba(0,0,0,0.08)]">
+          <div class="flex justify-between items-baseline">
+            <span class="text-sm font-extrabold">Grand Total</span>
+            <span id="cart-grand-total" class="text-2xl font-extrabold text-orange-600 dark:text-orange-400">₹0.00</span>
+          </div>
+
+          <!-- Payment Mode Selection -->
+          <div>
+            <div class="grid grid-cols-4 gap-1.5">
+              <button onclick="setPaymentMode('Cash')" id="pay-Cash" class="pay-btn py-2 rounded-xl text-xs font-bold border border-orange-500 bg-orange-50 dark:bg-orange-950/50 text-orange-600 dark:text-orange-400 transition min-h-[40px]">
+                💵 Cash
+              </button>
+              <button onclick="setPaymentMode('UPI')" id="pay-UPI" class="pay-btn py-2 rounded-xl text-xs font-bold border border-slate-200 dark:border-slate-700 hover:border-orange-400 transition min-h-[40px]">
+                📱 UPI
+              </button>
+              <button onclick="setPaymentMode('Card')" id="pay-Card" class="pay-btn py-2 rounded-xl text-xs font-bold border border-slate-200 dark:border-slate-700 hover:border-orange-400 transition min-h-[40px]">
+                💳 Card
+              </button>
+              <button onclick="setPaymentMode('Split')" id="pay-Split" class="pay-btn py-2 rounded-xl text-xs font-bold border border-slate-200 dark:border-slate-700 hover:border-orange-400 transition min-h-[40px]">
+                ⚖️ Split
+              </button>
+            </div>
+          </div>
+
+          <!-- Action Buttons: Preview Receipt & Complete Order -->
+          <div class="grid grid-cols-5 gap-2">
+            <button onclick="previewCurrentBillModal()" class="col-span-2 py-2.5 rounded-xl bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 transition min-h-[46px]">
+              <i data-lucide="eye" class="w-4 h-4"></i> Preview
+            </button>
+            <button onclick="completeOrderAndPrint()" class="col-span-3 py-2.5 rounded-xl bg-gradient-to-r from-orange-600 to-red-600 hover:from-orange-500 hover:to-red-500 text-white font-extrabold text-sm sm:text-base flex items-center justify-center gap-2 shadow-lg shadow-orange-600/25 transition active:scale-[0.99] min-h-[46px]">
+              <i data-lucide="printer" class="w-5 h-5"></i> Checkout & Print
+            </button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- =================================================================== -->
+    <!-- TAB 2: FULL BILL & RECEIPT CUSTOMIZER ("BILL EDITING SECTION")      -->
+    <!-- =================================================================== -->
+    <main id="tab-bill-editor" class="tab-view hidden flex-1 max-w-[1550px] w-full mx-auto p-3 sm:p-4">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+
+        <!-- Left Side: Receipt Template & Direct Bill Editor (7 cols) -->
+        <div class="lg:col-span-7 space-y-4">
+
+          <!-- Editor Mode Switcher -->
+          <div class="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 class="text-lg font-extrabold">Bill & Receipt Customizer</h2>
+              <p class="text-xs text-slate-500">Upload your logo, edit shop details, or modify individual bill items & prices.</p>
+            </div>
+            <div class="flex bg-slate-100 dark:bg-slate-800 p-1 rounded-xl">
+              <button onclick="switchEditorSubTab('template')" id="subtab-template" class="px-3.5 py-2 rounded-lg text-xs font-bold bg-white dark:bg-slate-700 text-orange-600 shadow-sm">
+                🎨 Receipt Design & Logo
+              </button>
+              <button onclick="switchEditorSubTab('direct-bill')" id="subtab-direct-bill" class="px-3.5 py-2 rounded-lg text-xs font-bold text-slate-600 dark:text-slate-300">
+                ✏️ Edit Bill Items & Prices
+              </button>
+            </div>
+          </div>
+
+          <!-- SUB-PANEL A: Receipt Template, Logo Upload & Field Toggles -->
+          <div id="editor-panel-template" class="space-y-4">
+
+            <!-- 1. Logo Upload & Styling -->
+            <div class="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm space-y-4">
+              <div class="flex items-center justify-between">
+                <h3 class="font-bold text-sm flex items-center gap-2">
+                  <i data-lucide="image" class="w-4 h-4 text-orange-500"></i> 1. Shop Logo on Receipt
+                </h3>
+                <label class="flex items-center gap-2 cursor-pointer text-xs font-semibold">
+                  <input type="checkbox" id="cfg-show-logo" onchange="saveReceiptConfig()" class="w-4 h-4 accent-orange-600 rounded" />
+                  Show Logo on Bill
+                </label>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-4">
+                <div class="w-20 h-20 rounded-2xl border-2 border-dashed border-slate-300 dark:border-slate-700 flex items-center justify-center overflow-hidden bg-slate-50 dark:bg-slate-800">
+                  <img id="logo-thumb-preview" src="" alt="Logo" class="w-full h-full object-contain hidden" />
+                  <span id="logo-placeholder-icon" class="text-2xl">🥟</span>
+                </div>
+                <div class="flex-1 min-w-[200px] space-y-2">
+                  <div class="flex flex-wrap gap-2">
+                    <label class="px-3.5 py-2 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-bold cursor-pointer transition inline-flex items-center gap-1.5">
+                      <i data-lucide="upload" class="w-3.5 h-3.5"></i> Upload Logo (PNG/JPG)
+                      <input type="file" id="logo-file-input" accept="image/*" onchange="handleLogoUpload(event)" class="hidden" />
+                    </label>
+                    <button onclick="removeShopLogo()" class="px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-rose-100 text-rose-600 text-xs font-bold transition">
+                      Remove Logo
+                    </button>
+                  </div>
+                  <p class="text-[11px] text-slate-400">High-contrast black & white or transparent PNG logos look sharpest on thermal paper.</p>
+                </div>
+              </div>
+
+              <!-- Logo Size & Alignment -->
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <div>
+                  <label class="block text-xs font-semibold text-slate-500 mb-1">Logo Width (<span id="logo-size-val">90</span>px)</label>
+                  <input type="range" id="cfg-logo-size" min="40" max="180" value="90" oninput="saveReceiptConfig()" class="w-full accent-orange-600" />
+                </div>
+                <div>
+                  <label class="block text-xs font-semibold text-slate-500 mb-1">Alignment</label>
+                  <select id="cfg-logo-align" onchange="saveReceiptConfig()" class="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold outline-none">
+                    <option value="center">Center</option>
+                    <option value="left">Left</option>
+                    <option value="right">Right</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-xs font-semibold text-slate-500 mb-1">Thermal Filter</label>
+                  <select id="cfg-logo-filter" onchange="saveReceiptConfig()" class="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold outline-none">
+                    <option value="grayscale(100%) contrast(140%)">B&W High Contrast (Best)</option>
+                    <option value="none">Original Color</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <!-- 2. Business Header & Footer Text -->
+            <div class="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm space-y-3">
+              <h3 class="font-bold text-sm flex items-center gap-2">
+                <i data-lucide="store" class="w-4 h-4 text-orange-500"></i> 2. Shop Details, Header & Footer Text
+              </h3>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-xs font-semibold text-slate-500 mb-1">Shop Name</label>
+                  <input type="text" id="cfg-shop-name" oninput="saveReceiptConfig()" class="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm font-semibold outline-none focus:ring-2 focus:ring-orange-500" />
+                </div>
+                <div>
+                  <label class="block text-xs font-semibold text-slate-500 mb-1">Tagline / Subtitle</label>
+                  <input type="text" id="cfg-tagline" oninput="saveReceiptConfig()" class="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm outline-none focus:ring-2 focus:ring-orange-500" />
+                </div>
+                <div class="sm:col-span-2">
+                  <label class="block text-xs font-semibold text-slate-500 mb-1">Shop Address</label>
+                  <input type="text" id="cfg-address" oninput="saveReceiptConfig()" class="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm outline-none focus:ring-2 focus:ring-orange-500" />
+                </div>
+                <div>
+                  <label class="block text-xs font-semibold text-slate-500 mb-1">Phone Number(s)</label>
+                  <input type="text" id="cfg-phone" oninput="saveReceiptConfig()" class="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm outline-none focus:ring-2 focus:ring-orange-500" />
+                </div>
+                <div>
+                  <label class="block text-xs font-semibold text-slate-500 mb-1">GSTIN / FSSAI License No.</label>
+                  <input type="text" id="cfg-tax-id" oninput="saveReceiptConfig()" placeholder="e.g., FSSAI: 21324000001234" class="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm outline-none focus:ring-2 focus:ring-orange-500" />
+                </div>
+                <div>
+                  <label class="block text-xs font-semibold text-slate-500 mb-1">Bill Header Banner / Offer Note</label>
+                  <input type="text" id="cfg-header-note" oninput="saveReceiptConfig()" placeholder="e.g., HOT & FRESH STEAMED MOMOS" class="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm outline-none focus:ring-2 focus:ring-orange-500" />
+                </div>
+                <div>
+                  <label class="block text-xs font-semibold text-slate-500 mb-1">Cashier / Operator Name</label>
+                  <input type="text" id="cfg-cashier" oninput="saveReceiptConfig()" class="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm outline-none focus:ring-2 focus:ring-orange-500" />
+                </div>
+                <div class="sm:col-span-2">
+                  <label class="block text-xs font-semibold text-slate-500 mb-1">UPI ID for QR Code on Bill (Optional)</label>
+                  <input type="text" id="cfg-upi-id" oninput="saveReceiptConfig()" placeholder="e.g., wayanadmomos@okicici" class="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm outline-none focus:ring-2 focus:ring-orange-500" />
+                </div>
+                <div class="sm:col-span-2">
+                  <label class="block text-xs font-semibold text-slate-500 mb-1">Footer Message (Multi-line supported)</label>
+                  <textarea id="cfg-footer-msg" rows="2" oninput="saveReceiptConfig()" class="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm outline-none focus:ring-2 focus:ring-orange-500"></textarea>
+                </div>
+              </div>
+            </div>
+
+            <!-- 3. Layout, Typography & Field Visibility Toggles -->
+            <div class="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm space-y-4">
+              <h3 class="font-bold text-sm flex items-center gap-2">
+                <i data-lucide="sliders" class="w-4 h-4 text-orange-500"></i> 3. Receipt Layout & Field Toggles
+              </h3>
+
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label class="block text-xs font-semibold text-slate-500 mb-1">Paper Width</label>
+                  <select id="cfg-paper-width" onchange="saveReceiptConfig()" class="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold outline-none">
+                    <option value="80mm">80mm Standard Thermal</option>
+                    <option value="58mm">58mm Mini Bluetooth</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-xs font-semibold text-slate-500 mb-1">Font Size</label>
+                  <select id="cfg-font-size" onchange="saveReceiptConfig()" class="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold outline-none">
+                    <option value="11px">Compact (11px)</option>
+                    <option value="12px">Standard (12px)</option>
+                    <option value="14px">Large & Bold (14px)</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-xs font-semibold text-slate-500 mb-1">Divider Line Style</label>
+                  <select id="cfg-border-style" onchange="saveReceiptConfig()" class="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold outline-none">
+                    <option value="dashed">Dashed (- - - -)</option>
+                    <option value="dotted">Dotted (. . . .)</option>
+                    <option value="solid">Solid Line (____)</option>
+                    <option value="double">Double Line (====)</option>
+                  </select>
+                </div>
+              </div>
+
+              <!-- Field Checkboxes -->
+              <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5 pt-2">
+                <label class="flex items-center gap-2 text-xs font-medium cursor-pointer">
+                  <input type="checkbox" id="cfg-show-order-no" onchange="saveReceiptConfig()" class="accent-orange-600 rounded" /> Order Number
+                </label>
+                <label class="flex items-center gap-2 text-xs font-medium cursor-pointer">
+                  <input type="checkbox" id="cfg-show-datetime" onchange="saveReceiptConfig()" class="accent-orange-600 rounded" /> Date & Time
+                </label>
+                <label class="flex items-center gap-2 text-xs font-medium cursor-pointer">
+                  <input type="checkbox" id="cfg-show-order-type" onchange="saveReceiptConfig()" class="accent-orange-600 rounded" /> Table / Order Type
+                </label>
+                <label class="flex items-center gap-2 text-xs font-medium cursor-pointer">
+                  <input type="checkbox" id="cfg-show-cashier" onchange="saveReceiptConfig()" class="accent-orange-600 rounded" /> Cashier Name
+                </label>
+                <label class="flex items-center gap-2 text-xs font-medium cursor-pointer">
+                  <input type="checkbox" id="cfg-show-payment" onchange="saveReceiptConfig()" class="accent-orange-600 rounded" /> Payment Mode
+                </label>
+                <label class="flex items-center gap-2 text-xs font-medium cursor-pointer">
+                  <input type="checkbox" id="cfg-show-qr" onchange="saveReceiptConfig()" class="accent-orange-600 rounded" /> Payment UPI QR
+                </label>
+              </div>
+
+              <div class="pt-2 flex justify-end">
+                <button onclick="resetReceiptDefaults()" class="text-xs font-semibold text-slate-500 hover:text-orange-600 underline">
+                  Reset Receipt Design to Default
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- SUB-PANEL B: Direct "Edit Current Bill" Line-by-Line Editor -->
+          <div id="editor-panel-direct-bill" class="hidden bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
+              <div>
+                <h3 class="font-bold text-base">Direct Bill Line-Item Editor</h3>
+                <p class="text-xs text-slate-500">Edit any item name, quantity, unit price, or add custom lines directly onto the current receipt.</p>
+              </div>
+              <button onclick="addBlankLineToBill()" class="px-3.5 py-2 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-bold flex items-center gap-1.5">
+                <i data-lucide="plus" class="w-4 h-4"></i> Add Custom Bill Line
+              </button>
+            </div>
+
+            <!-- Bill Metadata Direct Overrides -->
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-50 dark:bg-slate-800/60 p-3 rounded-xl">
+              <div>
+                <label class="block text-[11px] font-bold text-slate-500 mb-1">Bill / Invoice #</label>
+                <input type="text" id="direct-bill-number" oninput="syncDirectBillMeta()" class="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-mono font-bold" />
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold text-slate-500 mb-1">Table / Order Label</label>
+                <input type="text" id="direct-bill-table" oninput="syncDirectBillMeta()" class="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold" />
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold text-slate-500 mb-1">Special Bill Note</label>
+                <input type="text" id="direct-bill-note" oninput="syncDirectBillMeta()" placeholder="e.g., Paid via GPay" class="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs" />
+              </div>
+            </div>
+
+            <!-- Editable Rows Table -->
+            <div id="direct-bill-rows" class="space-y-2">
+              <!-- Populated dynamically -->
+            </div>
+
+            <div class="pt-2 flex justify-between items-center border-t border-slate-200 dark:border-slate-800">
+              <button onclick="switchTab('pos')" class="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold hover:bg-slate-200">
+                ← Back to POS Screen
+              </button>
+              <button onclick="printReceiptNow()" class="px-5 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-extrabold flex items-center gap-2 shadow-md">
+                <i data-lucide="printer" class="w-4 h-4"></i> Print Edited Bill Now
+              </button>
+            </div>
+          </div>
+
+        </div>
+
+        <!-- Right Side: Live Interactive Thermal Receipt Preview (5 cols) -->
+        <div class="lg:col-span-5 flex flex-col items-center">
+          <div class="w-full bg-slate-200/70 dark:bg-slate-900/90 border border-slate-300 dark:border-slate-800 rounded-2xl p-5 flex flex-col items-center sticky top-[76px]">
+            <div class="w-full flex items-center justify-between mb-4">
+              <span class="text-xs font-extrabold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span> Live Thermal Preview
+              </span>
+              <div class="flex items-center gap-2">
+                <button onclick="downloadReceiptAsText()" class="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs font-bold hover:border-orange-500 transition">
+                  Download .TXT
+                </button>
+                <button onclick="printReceiptNow()" class="px-3.5 py-1.5 rounded-lg bg-orange-600 hover:bg-orange-500 text-white text-xs font-bold flex items-center gap-1.5 shadow">
+                  <i data-lucide="printer" class="w-3.5 h-3.5"></i> Print Receipt
+                </button>
+              </div>
+            </div>
+
+            <!-- Actual Thermal Receipt Paper Output -->
+            <div class="overflow-x-auto max-w-full py-2 flex justify-center">
+              <div id="live-receipt-preview-wrapper">
+                <!-- Rendered via renderReceiptHTML() -->
+              </div>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </main>
+
+    <!-- =================================================================== -->
+    <!-- TAB 3: PRINTER PAIRING & HARDWARE SETUP SECTION                     -->
+    <!-- =================================================================== -->
+    <main id="tab-printer" class="tab-view hidden flex-1 max-w-5xl w-full mx-auto p-4 space-y-5">
+
+      <div class="bg-white dark:bg-slate-900 p-6 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
+        <div class="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-4">
+          <div>
+            <h2 class="text-xl font-extrabold flex items-center gap-2">
+              <i data-lucide="printer" class="w-6 h-6 text-orange-500"></i> Thermal Printer Pairing & Hardware Setup
+            </h2>
+            <p class="text-xs sm:text-sm text-slate-500 mt-1">Connect 58mm or 80mm Bluetooth / USB ESC/POS thermal printers or use seamless System Print.</p>
+          </div>
+          <div id="printer-connection-pill" class="px-3.5 py-1.5 rounded-full text-xs font-bold bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 border border-amber-300 dark:border-amber-800">
+            Active Mode: System Print Driver
+          </div>
+        </div>
+
+        <!-- Hardware Connection Cards -->
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mt-5">
+
+          <!-- 1. Bluetooth Thermal Printer (Web Bluetooth API) -->
+          <div class="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40 flex flex-col justify-between space-y-4">
+            <div class="space-y-2">
+              <div class="w-10 h-10 rounded-xl bg-blue-100 dark:bg-blue-950 text-blue-600 dark:text-blue-400 flex items-center justify-center">
+                <i data-lucide="bluetooth" class="w-5 h-5"></i>
+              </div>
+              <h3 class="font-bold text-base">Bluetooth ESC/POS</h3>
+              <p class="text-xs text-slate-500 leading-relaxed">
+                Pair portable 58mm/80mm Bluetooth thermal printers (Rongta, TVS, Epson, Hero, Sunmi) directly via Chrome/Edge.
+              </p>
+              <div id="bt-device-info" class="text-xs font-mono text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-900 p-2 rounded-lg border border-slate-200 dark:border-slate-700">
+                Status: Not Paired
+              </div>
+            </div>
+            <button onclick="pairBluetoothPrinter()" class="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition shadow-sm">
+              <i data-lucide="search" class="w-4 h-4"></i> Scan & Pair Bluetooth
+            </button>
+          </div>
+
+          <!-- 2. USB / Serial Thermal Printer (WebUSB / WebSerial API) -->
+          <div class="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40 flex flex-col justify-between space-y-4">
+            <div class="space-y-2">
+              <div class="w-10 h-10 rounded-xl bg-purple-100 dark:bg-purple-950 text-purple-600 dark:text-purple-400 flex items-center justify-center">
+                <i data-lucide="usb" class="w-5 h-5"></i>
+              </div>
+              <h3 class="font-bold text-base">USB / Serial Thermal</h3>
+              <p class="text-xs text-slate-500 leading-relaxed">
+                Connect counter-top 80mm USB receipt printers directly to your billing PC or Android OTG tablet.
+              </p>
+              <div id="usb-device-info" class="text-xs font-mono text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-900 p-2 rounded-lg border border-slate-200 dark:border-slate-700">
+                Status: Ready to Connect
+              </div>
+            </div>
+            <button onclick="pairUSBPrinter()" class="w-full py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition shadow-sm">
+              <i data-lucide="plug" class="w-4 h-4"></i> Connect USB / Serial
+            </button>
+          </div>
+
+          <!-- 3. Universal System Print (Recommended Fallback) -->
+          <div class="p-4 rounded-2xl border-2 border-orange-500/70 bg-orange-50/40 dark:bg-orange-950/20 flex flex-col justify-between space-y-4">
+            <div class="space-y-2">
+              <div class="w-10 h-10 rounded-xl bg-orange-100 dark:bg-orange-950 text-orange-600 flex items-center justify-center">
+                <i data-lucide="monitor-smartphone" class="w-5 h-5"></i>
+              </div>
+              <div class="flex items-center justify-between">
+                <h3 class="font-bold text-base">System Thermal Print</h3>
+                <span class="px-2 py-0.5 text-[10px] font-bold rounded bg-orange-600 text-white">Universal</span>
+              </div>
+              <p class="text-xs text-slate-500 leading-relaxed">
+                Works with all Windows, Android (RawBT / Bluetooth Print app), and iOS AirPrint thermal drivers with logo & QR support.
+              </p>
+              <div class="text-xs font-mono text-emerald-700 dark:text-emerald-400 bg-white dark:bg-slate-900 p-2 rounded-lg border border-slate-200 dark:border-slate-700">
+                Status: Active & Ready
+              </div>
+            </div>
+            <button onclick="activateSystemPrintMode()" class="w-full py-2.5 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition shadow-sm">
+              <i data-lucide="check-circle" class="w-4 h-4"></i> Use System Print Mode
+            </button>
+          </div>
+
+        </div>
+
+        <!-- Printer Behavior & Hardware Preferences -->
+        <div class="mt-6 pt-5 border-t border-slate-200 dark:border-slate-800 grid grid-cols-1 md:grid-cols-2 gap-5">
+          <div class="space-y-3">
+            <h3 class="font-bold text-sm">Printer Paper & Automation Settings</h3>
+
+            <div class="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60">
+              <div>
+                <div class="text-xs font-bold">Thermal Paper Roll Width</div>
+                <div class="text-[11px] text-slate-500">Match your physical thermal roll size</div>
+              </div>
+              <select id="printer-paper-width" onchange="syncPrinterPaperWidth(this.value)" class="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-bold">
+                <option value="80mm">80mm (3 inch)</option>
+                <option value="58mm">58mm (2 inch)</option>
+              </select>
+            </div>
+
+            <label class="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 cursor-pointer">
+              <div>
+                <div class="text-xs font-bold">Auto-Print Receipt on Checkout</div>
+                <div class="text-[11px] text-slate-500">Automatically trigger print dialog when completing an order</div>
+              </div>
+              <input type="checkbox" id="cfg-auto-print" onchange="savePrinterPrefs()" class="w-4 h-4 accent-orange-600" />
+            </label>
+
+            <label class="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 cursor-pointer">
+              <div>
+                <div class="text-xs font-bold">Open Cash Drawer Kick (ESC p)</div>
+                <div class="text-[11px] text-slate-500">Send RJ11 cash drawer pulse after printing receipt</div>
+              </div>
+              <input type="checkbox" id="cfg-cash-drawer" onchange="savePrinterPrefs()" class="w-4 h-4 accent-orange-600" />
+            </label>
+          </div>
+
+          <!-- Test Print Box -->
+          <div class="p-5 rounded-2xl bg-slate-100 dark:bg-slate-800/70 flex flex-col justify-between space-y-4">
+            <div>
+              <h3 class="font-bold text-sm">Test Printer Alignment & Logo</h3>
+              <p class="text-xs text-slate-500 mt-1">
+                Print a sample Kalpetta Momos test receipt to verify paper margins, logo contrast, and font legibility before rush hours.
+              </p>
+            </div>
+            <div class="flex flex-wrap gap-2.5">
+              <button onclick="printTestReceipt()" class="flex-1 py-3 px-4 rounded-xl bg-slate-900 dark:bg-orange-600 hover:bg-orange-500 text-white text-xs font-extrabold flex items-center justify-center gap-2 shadow transition">
+                <i data-lucide="printer" class="w-4 h-4"></i> Print Test Receipt
+              </button>
+              <button onclick="triggerCashDrawerPulse()" class="py-3 px-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-bold hover:border-orange-500 transition">
+                Test Drawer Kick
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </main>
+
+    <!-- =================================================================== -->
+    <!-- TAB 4: MENU MANAGER                                                 -->
+    <!-- =================================================================== -->
+    <main id="tab-menu-mgr" class="tab-view hidden flex-1 max-w-6xl w-full mx-auto p-4 space-y-5">
+
+      <!-- Add / Edit Item Card -->
+      <div class="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
+        <h2 class="text-lg font-extrabold mb-3" id="menu-form-title">Add New Menu Item</h2>
+        <form onsubmit="saveMenuItemForm(event)" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3 items-end">
+          <input type="hidden" id="edit-item-id" />
+          <div class="md:col-span-2">
+            <label class="block text-xs font-semibold text-slate-500 mb-1">Item Name</label>
+            <input type="text" id="item-name-input" required placeholder="e.g., Chicken Cheese Momos (6 pcs)" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm outline-none focus:ring-2 focus:ring-orange-500" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-500 mb-1">Category</label>
+            <input type="text" id="item-cat-input" list="category-suggestions" required placeholder="Momos" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm outline-none focus:ring-2 focus:ring-orange-500" />
+            <datalist id="category-suggestions">
+              <option value="Momos"></option>
+              <option value="Quick Bites"></option>
+              <option value="Drinks"></option>
+              <option value="Combos"></option>
+            </datalist>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-500 mb-1">Price (₹)</label>
+            <input type="number" id="item-price-input" required min="1" step="1" placeholder="120" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm font-bold outline-none focus:ring-2 focus:ring-orange-500" />
+          </div>
+          <div class="flex gap-2">
+            <button type="submit" class="flex-1 py-2.5 px-4 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-sm font-bold transition shadow-sm">
+              Save Item
+            </button>
+            <button type="button" onclick="resetMenuForm()" id="cancel-edit-item-btn" class="hidden py-2.5 px-3 rounded-xl bg-slate-200 dark:bg-slate-800 text-xs font-bold">
+              Cancel
+            </button>
+          </div>
+        </form>
+      </div>
+
+      <!-- Existing Menu Items Table -->
+      <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
+        <div class="p-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+          <h3 class="font-bold text-base">Current Menu Catalog (<span id="menu-count-badge">0</span> items)</h3>
+          <button onclick="resetDefaultMenu()" class="text-xs font-semibold text-slate-500 hover:text-orange-600 underline">
+            Restore Default Kalpetta Momos Menu
+          </button>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="bg-slate-50 dark:bg-slate-800/70 text-[11px] font-bold uppercase text-slate-500 border-b border-slate-200 dark:border-slate-800">
+                <th class="py-3 px-4">Item</th>
+                <th class="py-3 px-4">Category</th>
+                <th class="py-3 px-4">Price</th>
+                <th class="py-3 px-4 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="menu-manager-tbody" class="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
+              <!-- Populated dynamically -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+    </main>
+
+    <!-- =================================================================== -->
+    <!-- TAB 5: SALES REPORTS & ORDER HISTORY                                -->
+    <!-- =================================================================== -->
+    <main id="tab-reports" class="tab-view hidden flex-1 max-w-6xl w-full mx-auto p-3 sm:p-4 space-y-5">
+
+      <!-- KPI Summary Cards -->
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <div class="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
+          <div class="text-xs font-semibold text-slate-500">Today's Revenue</div>
+          <div id="kpi-today-sales" class="text-xl sm:text-2xl font-extrabold text-orange-600 mt-1">₹0.00</div>
+          <div id="kpi-today-orders" class="text-[11px] text-slate-400 mt-1">0 completed orders</div>
+        </div>
+        <div class="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
+          <div class="text-xs font-semibold text-slate-500">Cash vs UPI / Digital</div>
+          <div class="text-sm sm:text-base font-extrabold mt-1">
+            <span class="text-emerald-600" id="kpi-cash-total">₹0</span> / <span class="text-blue-600" id="kpi-digital-total">₹0</span>
+          </div>
+          <div class="text-[11px] text-slate-400 mt-1">Today's payment split</div>
+        </div>
+        <div class="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
+          <div class="text-xs font-semibold text-slate-500">Top Selling Item</div>
+          <div id="kpi-top-item" class="text-sm sm:text-base font-extrabold truncate mt-1">—</div>
+          <div id="kpi-top-item-qty" class="text-[11px] text-slate-400 mt-1">0 plates sold</div>
+        </div>
+        <div class="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
+          <div class="text-xs font-semibold text-slate-500">All-Time Sales</div>
+          <div id="kpi-alltime-sales" class="text-xl sm:text-2xl font-extrabold mt-1">₹0.00</div>
+          <div id="kpi-alltime-orders" class="text-[11px] text-slate-400 mt-1">0 total bills</div>
+        </div>
+      </div>
+
+      <!-- Order History Table -->
+      <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
+        <div class="p-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="font-bold text-base">Order & Bill History</h3>
+            <p class="text-xs text-slate-500">Reprint thermal bills, edit past receipts, or export CSV reports.</p>
+          </div>
+          <button onclick="exportSalesCSV()" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm min-h-[40px]">
+            <i data-lucide="download" class="w-4 h-4"></i> Export CSV
+          </button>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="bg-slate-50 dark:bg-slate-800/70 text-[11px] font-bold uppercase text-slate-500 border-b border-slate-200 dark:border-slate-800">
+                <th class="py-3 px-4">Bill #</th>
+                <th class="py-3 px-4">Time</th>
+                <th class="py-3 px-4">Table / Customer</th>
+                <th class="py-3 px-4">Items</th>
+                <th class="py-3 px-4">Payment</th>
+                <th class="py-3 px-4">Total</th>
+                <th class="py-3 px-4 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="sales-history-tbody" class="divide-y divide-slate-100 dark:divide-slate-800 text-xs sm:text-sm">
+              <!-- Populated dynamically -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+    </main>
+
+    <!-- =================================================================== -->
+    <!-- MOBILE BOTTOM NAVIGATION BAR WITH LIVE CART & TOTAL BADGE           -->
+    <!-- =================================================================== -->
+    <div class="fixed lg:hidden inset-x-0 bottom-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 safe-bottom shadow-[0_-4px_20px_rgba(0,0,0,0.08)]">
+      <!-- Floating View Cart / Checkout Pill Bar above nav when on POS tab -->
+      <div id="mobile-floating-cart-bar" class="px-3 pt-2 pb-1">
+        <button onclick="switchTab('pos'); toggleMobileCart(true);" class="w-full py-2.5 px-4 rounded-2xl bg-gradient-to-r from-orange-600 to-red-600 text-white flex items-center justify-between shadow-lg shadow-orange-600/25 min-h-[48px] active:scale-[0.99] transition">
+          <div class="flex items-center gap-2">
+            <span class="px-2.5 py-0.5 rounded-full bg-white/20 text-xs font-extrabold"><span id="mobile-cart-count">0</span> items</span>
+            <span class="text-sm font-extrabold">View Cart & Checkout</span>
+          </div>
+          <span id="mobile-cart-total" class="text-base font-extrabold font-mono">₹0</span>
+        </button>
+      </div>
+
+      <nav class="grid grid-cols-5 px-1 pt-1">
+        <button onclick="switchTab('pos'); toggleMobileCart(false);" id="mnav-pos" class="mobile-nav-btn flex flex-col items-center justify-center py-1.5 rounded-xl text-[11px] font-bold text-orange-600 dark:text-orange-400 min-h-[48px]">
+          <i data-lucide="shopping-bag" class="w-4 h-4 mb-0.5"></i>
+          <span>POS</span>
+        </button>
+        <button onclick="toggleMobileCart(false); switchTab('bill-editor');" id="mnav-bill-editor" class="mobile-nav-btn flex flex-col items-center justify-center py-1.5 rounded-xl text-[11px] font-semibold text-slate-600 dark:text-slate-300 min-h-[48px]">
+          <i data-lucide="receipt" class="w-4 h-4 mb-0.5"></i>
+          <span>Bill/Logo</span>
+        </button>
+        <button onclick="toggleMobileCart(false); switchTab('printer');" id="mnav-printer" class="mobile-nav-btn flex flex-col items-center justify-center py-1.5 rounded-xl text-[11px] font-semibold text-slate-600 dark:text-slate-300 min-h-[48px]">
+          <i data-lucide="printer" class="w-4 h-4 mb-0.5"></i>
+          <span>Printer</span>
+        </button>
+        <button onclick="toggleMobileCart(false); switchTab('menu-mgr');" id="mnav-menu-mgr" class="mobile-nav-btn flex flex-col items-center justify-center py-1.5 rounded-xl text-[11px] font-semibold text-slate-600 dark:text-slate-300 min-h-[48px]">
+          <i data-lucide="utensils" class="w-4 h-4 mb-0.5"></i>
+          <span>Menu</span>
+        </button>
+        <button onclick="toggleMobileCart(false); switchTab('reports');" id="mnav-reports" class="mobile-nav-btn flex flex-col items-center justify-center py-1.5 rounded-xl text-[11px] font-semibold text-slate-600 dark:text-slate-300 min-h-[48px]">
+          <i data-lucide="bar-chart-3" class="w-4 h-4 mb-0.5"></i>
+          <span>Sales</span>
+        </button>
+      </nav>
+    </div>
+  </div>
+
+  <!-- =================================================================== -->
+  <!-- MODAL 1: QUICK CUSTOM ITEM MODAL                                    -->
+  <!-- =================================================================== -->
+  <div id="custom-item-modal" class="fixed inset-0 z-50 hidden bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-5 border border-slate-200 dark:border-slate-800 shadow-2xl space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="font-extrabold text-base">Add Quick Custom Item</h3>
+        <button onclick="closeModal('custom-item-modal')" class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <div class="space-y-3">
+        <div>
+          <label class="block text-xs font-semibold text-slate-500 mb-1">Item Description</label>
+          <input type="text" id="quick-custom-name" placeholder="e.g., Extra Schezwan Dip / Special Combo" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm outline-none focus:ring-2 focus:ring-orange-500 min-h-[44px]" />
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-500 mb-1">Price (₹)</label>
+            <input type="number" id="quick-custom-price" min="0" value="50" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm font-bold outline-none focus:ring-2 focus:ring-orange-500 min-h-[44px]" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-500 mb-1">Quantity</label>
+            <input type="number" id="quick-custom-qty" min="1" value="1" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm font-bold outline-none focus:ring-2 focus:ring-orange-500 min-h-[44px]" />
+          </div>
+        </div>
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button onclick="closeModal('custom-item-modal')" class="px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold min-h-[44px]">Cancel</button>
+        <button onclick="confirmQuickCustomItem()" class="px-5 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-bold min-h-[44px]">Add to Bill</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =================================================================== -->
+  <!-- MODAL 2: RECEIPT PREVIEW & PRINT MODAL                              -->
+  <!-- =================================================================== -->
+  <div id="receipt-preview-modal" class="fixed inset-0 z-50 hidden bg-black/65 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white dark:bg-slate-900 rounded-2xl max-w-lg w-full max-h-[92vh] flex flex-col border border-slate-200 dark:border-slate-800 shadow-2xl">
+      <div class="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <h3 class="font-extrabold text-base">Thermal Receipt Preview</h3>
+        <button onclick="closeModal('receipt-preview-modal')" class="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <div class="flex-1 overflow-y-auto p-6 bg-slate-200/70 dark:bg-slate-950 flex justify-center">
+        <div id="modal-receipt-container"></div>
+      </div>
+      <div class="p-4 border-t border-slate-200 dark:border-slate-800 flex flex-wrap justify-between gap-2">
+        <button onclick="closeModal('receipt-preview-modal'); openBillEditorForCurrentOrder();" class="px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold hover:bg-slate-200">
+          ✏️ Edit Bill Text/Items
+        </button>
+        <div class="flex gap-2">
+          <button onclick="downloadReceiptAsText()" class="px-4 py-2.5 rounded-xl bg-slate-200 dark:bg-slate-700 text-xs font-bold">
+            Save .TXT
+          </button>
+          <button onclick="printReceiptNow()" class="px-5 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-extrabold flex items-center gap-1.5 shadow">
+            <i data-lucide="printer" class="w-4 h-4"></i> Print Now
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Hidden Dedicated Print Target Container (Used by @media print) -->
+  <div id="printable-receipt-area" class="hidden print:block"></div>
+
+  <!-- =================================================================== -->
+  <!-- APPLICATION JAVASCRIPT LOGIC                                        -->
+  <!-- =================================================================== -->
+  <script>
+    // -------------------------------------------------------------------
+    // 1. DEFAULT DATA & STATE INITIALIZATION
+    // -------------------------------------------------------------------
+    const STORAGE_KEYS = {
+      MENU: 'kalpetta_momos_menu_v1',
+      ORDERS: 'kalpetta_momos_orders_v1',
+      CONFIG: 'kalpetta_momos_receipt_cfg_v1',
+      COUNTER: 'kalpetta_momos_order_counter_v1',
+      THEME: 'kalpetta_momos_theme_v1'
+    };
+
+    const DEFAULT_MENU = [
+      // Momos
+      { id: 'm1', name: 'Chicken Steamed Momos', category: 'Momos', price: 110, emoji: '🥟', tag: 'Bestseller' },
+      { id: 'm2', name: 'Chicken Fried Momos', category: 'Momos', price: 120, emoji: '🍤', tag: 'Crispy' },
+      { id: 'm3', name: 'Chicken Peri-Peri Momos', category: 'Momos', price: 140, emoji: '🌶️', tag: 'Spicy' },
+      { id: 'm4', name: 'Beef Steamed Momos', category: 'Momos', price: 120, emoji: '🥟', tag: 'Wayanad Special' },
+      { id: 'm5', name: 'Beef Fried Momos', category: 'Momos', price: 130, emoji: '🔥', tag: 'Hot' },
+      { id: 'm6', name: 'Veg Steamed Momos', category: 'Momos', price: 90, emoji: '🥬', tag: 'Veg' },
+      { id: 'm7', name: 'Veg Schezwan Momos', category: 'Momos', price: 110, emoji: '🌶️', tag: 'Veg Spicy' },
+      { id: 'm8', name: 'Paneer Tandoori Momos', category: 'Momos', price: 150, emoji: '🧀', tag: 'Chef Special' },
+      // Quick Bites
+      { id: 'q1', name: 'Chicken Nuggets (6 pcs)', category: 'Quick Bites', price: 110, emoji: '🍗', tag: '' },
+      { id: 'q2', name: 'French Fries (Salted/Peri)', category: 'Quick Bites', price: 80, emoji: '🍟', tag: '' },
+      { id: 'q3', name: 'Veg Spring Rolls (4 pcs)', category: 'Quick Bites', price: 90, emoji: '🌯', tag: 'Veg' },
+      { id: 'q4', name: 'Crispy Chicken Strips', category: 'Quick Bites', price: 130, emoji: '🍗', tag: '' },
+      // Drinks
+      { id: 'd1', name: 'Fresh Lime Juice', category: 'Drinks', price: 35, emoji: '🍋', tag: 'Fresh' },
+      { id: 'd2', name: 'Cold Coffee', category: 'Drinks', price: 80, emoji: '🧋', tag: '' },
+      { id: 'd3', name: 'Mint Lime Mojito', category: 'Drinks', price: 75, emoji: '🍹', tag: 'Cooler' },
+      { id: 'd4', name: 'Soft Drinks (Can/Bottle)', category: 'Drinks', price: 40, emoji: '🥤', tag: '' },
+      { id: 'd5', name: 'Mineral Water Bottle (1L)', category: 'Drinks', price: 20, emoji: '💧', tag: '' }
+    ];
+
+    const DEFAULT_RECEIPT_CONFIG = {
+      shopName: 'WAYANAD MOMO HOUSE',
+      tagline: 'Hot Steamed & Crispy Momos',
+      address: 'Main Road, Kalpetta, Wayanad, Kerala - 673121',
+      phone: '+91 98470 12345',
+      taxId: 'FSSAI: 21326000004512',
+      headerNote: '*** HOT & FRESH MOMOS ***',
+      footerMsg: 'Thank you for visiting Wayanad Momo House!\nFollow us @wayanadmomohouse • Visit Again!',
+      cashier: 'Counter 1',
+      upiId: '',
+      logoDataUrl: '',
+      showLogo: true,
+      logoSize: 90,
+      logoAlign: 'center',
+      logoFilter: 'grayscale(100%) contrast(140%)',
+      paperWidth: '80mm',
+      fontSize: '12px',
+      borderStyle: 'dashed',
+      showOrderNo: true,
+      showDateTime: true,
+      showOrderType: true,
+      showCashier: true,
+      showPayment: true,
+      showQr: false,
+      autoPrint: false,
+      cashDrawer: false
+    };
+
+    // Global Runtime State
+    let menuItems = [];
+    let orderHistory = [];
+    let receiptConfig = {};
+    let orderCounter = 1001;
+
+    let selectedCategory = 'All';
+    let currentCart = [];
+    let currentOrderType = 'Dine-in';
+    let currentTable = 'Table 1';
+    let currentPaymentMode = 'Cash';
+    let discountType = 'flat'; // 'flat' (₹) or 'percent' (%)
+    let customBillNote = '';
+    let customOrderNumberOverride = '';
+
+    // Hardware Printer State
+    let printerMode = 'system'; // 'system' | 'bluetooth' | 'usb'
+    let btDevice = null;
+    let btCharacteristic = null;
+    let usbPort = null;
+
+    // -------------------------------------------------------------------
+    // 2. INITIALIZATION & LOCALSTORAGE PERSISTENCE
+    // -------------------------------------------------------------------
+    window.addEventListener('DOMContentLoaded', () => {
+      loadFromStorage();
+      applySavedTheme();
+      updateLiveClock();
+      setInterval(updateLiveClock, 1000);
+
+      renderCategoryTabs();
+      renderMenuGrid();
+      renderCart();
+      populateReceiptConfigForm();
+      renderMenuManagerTable();
+      renderSalesReports();
+      syncHeaderAndPaperCSS();
+      lucide.createIcons();
+    });
+
+    function loadFromStorage() {
+      try {
+        const savedMenu = localStorage.getItem(STORAGE_KEYS.MENU);
+        menuItems = savedMenu ? JSON.parse(savedMenu) : [...DEFAULT_MENU];
+
+        const savedOrders = localStorage.getItem(STORAGE_KEYS.ORDERS);
+        orderHistory = savedOrders ? JSON.parse(savedOrders) : [];
+
+        const savedConfig = localStorage.getItem(STORAGE_KEYS.CONFIG);
+        receiptConfig = savedConfig ? { ...DEFAULT_RECEIPT_CONFIG, ...JSON.parse(savedConfig) } : { ...DEFAULT_RECEIPT_CONFIG };
+
+        const savedCounter = localStorage.getItem(STORAGE_KEYS.COUNTER);
+        orderCounter = savedCounter ? parseInt(savedCounter, 10) : 1001;
+        document.getElementById('current-order-number').textContent = orderCounter;
+      } catch (e) {
+        console.error('Storage read error:', e);
+        menuItems = [...DEFAULT_MENU];
+        receiptConfig = { ...DEFAULT_RECEIPT_CONFIG };
+      }
+    }
+
+    function persistMenu() {
+      localStorage.setItem(STORAGE_KEYS.MENU, JSON.stringify(menuItems));
+    }
+
+    function persistOrders() {
+      localStorage.setItem(STORAGE_KEYS.ORDERS, JSON.stringify(orderHistory));
+    }
+
+    function persistConfig() {
+      localStorage.setItem(STORAGE_KEYS.CONFIG, JSON.stringify(receiptConfig));
+      syncHeaderAndPaperCSS();
+    }
+
+    function syncHeaderAndPaperCSS() {
+      document.getElementById('header-shop-name').textContent = receiptConfig.shopName || 'Wayanad Momo House';
+      document.documentElement.style.setProperty('--print-width', receiptConfig.paperWidth || '80mm');
+      const label = printerMode === 'bluetooth'
+        ? `BT: ${btDevice?.name || 'Paired'} (${receiptConfig.paperWidth})`
+        : printerMode === 'usb'
+        ? `USB Printer (${receiptConfig.paperWidth})`
+        : `System Print (${receiptConfig.paperWidth})`;
+      document.getElementById('quick-printer-label').textContent = label;
+    }
+
+    function updateLiveClock() {
+      const now = new Date();
+      document.getElementById('live-clock').textContent = now.toLocaleTimeString('en-IN', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit'
+      });
+    }
+
+    // -------------------------------------------------------------------
+    // 3. NAVIGATION & THEME
+    // -------------------------------------------------------------------
+    function switchTab(tabId) {
+      document.querySelectorAll('.tab-view').forEach(el => el.classList.add('hidden'));
+      document.getElementById(`tab-${tabId}`).classList.remove('hidden');
+
+      document.querySelectorAll('.nav-btn').forEach(btn => {
+        btn.classList.remove('bg-white', 'dark:bg-slate-700', 'text-orange-600', 'dark:text-orange-400', 'shadow-sm');
+        btn.classList.add('text-slate-600', 'dark:text-slate-300');
+      });
+      const activeBtn = document.getElementById(`nav-${tabId}`);
+      if (activeBtn) {
+        activeBtn.classList.add('bg-white', 'dark:bg-slate-700', 'text-orange-600', 'dark:text-orange-400', 'shadow-sm');
+        activeBtn.classList.remove('text-slate-600', 'dark:text-slate-300');
+      }
+
+      document.querySelectorAll('.mobile-nav-btn').forEach(btn => {
+        btn.classList.remove('font-bold', 'text-orange-600', 'dark:text-orange-400');
+        btn.classList.add('font-semibold', 'text-slate-600', 'dark:text-slate-300');
+      });
+      const activeMobileBtn = document.getElementById(`mnav-${tabId}`);
+      if (activeMobileBtn) {
+        activeMobileBtn.classList.add('font-bold', 'text-orange-600', 'dark:text-orange-400');
+        activeMobileBtn.classList.remove('font-semibold', 'text-slate-600', 'dark:text-slate-300');
+      }
+
+      const floatingBar = document.getElementById('mobile-floating-cart-bar');
+      if (floatingBar) {
+        if (tabId === 'pos') floatingBar.classList.remove('hidden');
+        else floatingBar.classList.add('hidden');
+      }
+
+      if (tabId === 'bill-editor') {
+        refreshLiveReceiptPreview();
+        renderDirectBillRows();
+      } else if (tabId === 'reports') {
+        renderSalesReports();
+      } else if (tabId === 'menu-mgr') {
+        renderMenuManagerTable();
+      }
+      lucide.createIcons();
+    }
+
+    function toggleTheme() {
+      const isDark = document.documentElement.classList.toggle('dark');
+      localStorage.setItem(STORAGE_KEYS.THEME, isDark ? 'dark' : 'light');
+    }
+
+    function applySavedTheme() {
+      const saved = localStorage.getItem(STORAGE_KEYS.THEME);
+      if (saved === 'dark') {
+        document.documentElement.classList.add('dark');
+      }
+    }
+
+    function showToast(message, type = 'success') {
+      const container = document.getElementById('toast-container');
+      const toast = document.createElement('div');
+      const bg = type === 'error'
+        ? 'bg-rose-600 text-white'
+        : type === 'info'
+        ? 'bg-slate-800 text-white'
+        : 'bg-emerald-600 text-white';
+      toast.className = `${bg} px-4 py-2.5 rounded-xl shadow-lg text-xs font-bold flex items-center gap-2 transition-all transform translate-y-0 opacity-100 pointer-events-auto`;
+      toast.innerHTML = `<span>${type === 'error' ? '⚠️' : type === 'info' ? 'ℹ️' : '✅'}</span><span>${message}</span>`;
+      container.appendChild(toast);
+      setTimeout(() => {
+        toast.style.opacity = '0';
+        setTimeout(() => toast.remove(), 300);
+      }, 3000);
+    }
+
+    // -------------------------------------------------------------------
+    // 4. POS BILLING: CATEGORIES, MENU GRID & LIVE CART
+    // -------------------------------------------------------------------
+    function renderCategoryTabs() {
+      const categories = ['All', ...new Set(menuItems.map(i => i.category))];
+      const container = document.getElementById('category-tabs');
+      container.innerHTML = categories.map(cat => {
+        const active = selectedCategory === cat;
+        return `
+          <button onclick="selectCategory('${cat.replace(/'/g, "\\'")}')"
+            class="px-4 py-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap transition ${
+              active
+                ? 'bg-orange-600 text-white shadow-sm shadow-orange-600/25'
+                : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-800 hover:border-orange-400'
+            }">
+            ${cat === 'All' ? '🍽️ All Items' : cat}
+          </button>
+        `;
+      }).join('');
+    }
+
+    function selectCategory(cat) {
+      selectedCategory = cat;
+      renderCategoryTabs();
+      renderMenuGrid();
+    }
+
+    function renderMenuGrid() {
+      const query = document.getElementById('menu-search').value.trim().toLowerCase();
+      const filtered = menuItems.filter(item => {
+        const matchesCat = selectedCategory === 'All' || item.category === selectedCategory;
+        const matchesQuery = item.name.toLowerCase().includes(query) || item.category.toLowerCase().includes(query);
+        return matchesCat && matchesQuery;
+      });
+
+      const grid = document.getElementById('menu-grid');
+      if (filtered.length === 0) {
+        grid.innerHTML = `
+          <div class="col-span-full py-12 text-center text-slate-400">
+            <p class="text-sm font-semibold">No matching items found.</p>
+            <button onclick="openQuickCustomItemModal()" class="mt-2 px-4 py-2 rounded-xl bg-orange-600 text-white text-xs font-bold">+ Add as Custom Item</button>
+          </div>
+        `;
+        return;
+      }
+
+      grid.innerHTML = filtered.map(item => {
+        const inCart = currentCart.find(c => c.id === item.id);
+        return `
+          <button onclick="addToCart('${item.id}')"
+            class="group text-left p-3.5 rounded-2xl bg-white dark:bg-slate-900 border ${
+              inCart ? 'border-orange-500 ring-1 ring-orange-500/40' : 'border-slate-200 dark:border-slate-800 hover:border-orange-400'
+            } shadow-xs hover:shadow-md transition flex flex-col justify-between min-h-[118px] relative active:scale-[0.98]">
+            ${inCart ? `<span class="absolute top-2.5 right-2.5 w-6 h-6 rounded-full bg-orange-600 text-white text-xs font-extrabold flex items-center justify-center shadow">${inCart.qty}</span>` : ''}
+            <div>
+              <div class="flex items-center gap-1.5 mb-1.5">
+                <span class="text-xl">${item.emoji || '🥟'}</span>
+                <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-500">${item.category}</span>
+              </div>
+              <h4 class="font-bold text-xs sm:text-sm leading-snug group-hover:text-orange-600 dark:group-hover:text-orange-400 transition line-clamp-2">${item.name}</h4>
+            </div>
+            <div class="flex items-center justify-between mt-3 pt-2 border-t border-slate-100 dark:border-slate-800/80">
+              <span class="font-extrabold text-sm sm:text-base text-slate-900 dark:text-white">₹${item.price}</span>
+              <span class="text-[11px] font-bold text-orange-600 dark:text-orange-400">+ Add</span>
+            </div>
+          </button>
+        `;
+      }).join('');
+    }
+
+    function addToCart(itemId) {
+      const item = menuItems.find(m => m.id === itemId);
+      if (!item) return;
+      const existing = currentCart.find(c => c.id === itemId && !c.isCustom);
+      if (existing) {
+        existing.qty += 1;
+      } else {
+        currentCart.push({
+          uid: 'c_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+          id: item.id,
+          name: item.name,
+          price: Number(item.price),
+          qty: 1,
+          note: ''
+        });
+      }
+      renderCart();
+      renderMenuGrid();
+    }
+
+    function updateCartQty(uid, delta) {
+      const idx = currentCart.findIndex(c => c.uid === uid);
+      if (idx === -1) return;
+      currentCart[idx].qty += delta;
+      if (currentCart[idx].qty <= 0) {
+        currentCart.splice(idx, 1);
+      }
+      renderCart();
+      renderMenuGrid();
+    }
+
+    function updateCartItemNote(uid, note) {
+      const item = currentCart.find(c => c.uid === uid);
+      if (item) {
+        item.note = note;
+        refreshLiveReceiptPreview();
+      }
+    }
+
+    function clearCart() {
+      currentCart = [];
+      document.getElementById('discount-value').value = 0;
+      document.getElementById('extra-charge-input').value = 0;
+      customBillNote = '';
+      customOrderNumberOverride = '';
+      renderCart();
+      renderMenuGrid();
+    }
+
+    function renderCart() {
+      const container = document.getElementById('cart-items-container');
+      if (currentCart.length === 0) {
+        container.innerHTML = `
+          <div class="h-full flex flex-col items-center justify-center text-center py-8 text-slate-400">
+            <span class="text-4xl mb-2">🥟</span>
+            <p class="text-sm font-bold text-slate-500">Cart is empty</p>
+            <p class="text-xs mt-0.5">Tap momos, snacks, or drinks on the left to start billing.</p>
+          </div>
+        `;
+        updateTotals();
+        return;
+      }
+
+      container.innerHTML = currentCart.map(item => `
+        <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/70 space-y-1.5">
+          <div class="flex items-start justify-between gap-2">
+            <div class="flex-1 min-w-0">
+              <div class="font-bold text-xs sm:text-sm truncate">${item.name}</div>
+              <div class="text-[11px] text-slate-500">₹${item.price} × ${item.qty} = <span class="font-bold text-slate-800 dark:text-slate-200">₹${(item.price * item.qty).toFixed(2)}</span></div>
+            </div>
+            <div class="flex items-center gap-1.5 bg-white dark:bg-slate-900 rounded-lg p-1 border border-slate-200 dark:border-slate-700">
+              <button onclick="updateCartQty('${item.uid}', -1)" class="min-w-[40px] min-h-[40px] rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-rose-100 hover:text-rose-600 font-bold text-base flex items-center justify-center">−</button>
+              <span class="w-7 text-center text-sm font-extrabold">${item.qty}</span>
+              <button onclick="updateCartQty('${item.uid}', 1)" class="min-w-[40px] min-h-[40px] rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-emerald-100 hover:text-emerald-600 font-bold text-base flex items-center justify-center">+</button>
+            </div>
+          </div>
+          <input type="text" value="${item.note || ''}" oninput="updateCartItemNote('${item.uid}', this.value)"
+            placeholder="Add kitchen note (e.g. Extra spicy, No mayo)..."
+            class="w-full px-3 py-2 rounded-lg bg-white dark:bg-slate-900/80 text-xs text-slate-600 dark:text-slate-300 border border-transparent focus:border-orange-400 outline-none min-h-[38px]" />
+        </div>
+      `).join('');
+
+      updateTotals();
+      updateMobileCartBadge();
+    }
+
+    function setOrderType(type) {
+      currentOrderType = type;
+      document.querySelectorAll('.otype-btn').forEach(btn => {
+        btn.classList.remove('bg-white', 'dark:bg-slate-700', 'text-orange-600', 'dark:text-orange-400', 'shadow-sm');
+        btn.classList.add('text-slate-600', 'dark:text-slate-300');
+      });
+      const active = document.getElementById(`otype-${type}`);
+      if (active) {
+        active.classList.add('bg-white', 'dark:bg-slate-700', 'text-orange-600', 'dark:text-orange-400', 'shadow-sm');
+        active.classList.remove('text-slate-600', 'dark:text-slate-300');
+      }
+
+      const tableRow = document.getElementById('table-selector-row');
+      const custRow = document.getElementById('customer-note-row');
+      if (type === 'Dine-in') {
+        tableRow.classList.remove('hidden');
+        custRow.classList.add('hidden');
+      } else {
+        tableRow.classList.add('hidden');
+        custRow.classList.remove('hidden');
+      }
+      refreshLiveReceiptPreview();
+    }
+
+    function setTable(tbl) {
+      currentTable = tbl;
+      document.querySelectorAll('.tbl-btn').forEach(btn => {
+        const isSelected = btn.textContent.trim() === tbl;
+        btn.className = isSelected
+          ? 'tbl-btn py-1.5 rounded-lg text-xs font-semibold border border-orange-500 bg-orange-50 dark:bg-orange-950/40 text-orange-600'
+          : 'tbl-btn py-1.5 rounded-lg text-xs font-semibold border border-slate-200 dark:border-slate-700';
+      });
+      refreshLiveReceiptPreview();
+    }
+
+    function setPaymentMode(mode) {
+      currentPaymentMode = mode;
+      document.querySelectorAll('.pay-btn').forEach(btn => {
+        btn.className = 'pay-btn py-2 rounded-xl text-xs font-bold border border-slate-200 dark:border-slate-700 hover:border-orange-400 transition';
+      });
+      const active = document.getElementById(`pay-${mode}`);
+      if (active) {
+        active.className = 'pay-btn py-2 rounded-xl text-xs font-bold border border-orange-500 bg-orange-50 dark:bg-orange-950/50 text-orange-600 dark:text-orange-400 transition';
+      }
+      refreshLiveReceiptPreview();
+    }
+
+    function toggleDiscountType() {
+      discountType = discountType === 'flat' ? 'percent' : 'flat';
+      document.getElementById('discount-type-btn').textContent = discountType === 'flat' ? '₹' : '%';
+      updateTotals();
+    }
+
+    function calculateBillTotals() {
+      const subtotal = currentCart.reduce((sum, item) => sum + (Number(item.price) * Number(item.qty)), 0);
+      const rawDiscount = parseFloat(document.getElementById('discount-value').value) || 0;
+      const discountAmount = discountType === 'percent'
+        ? Math.min(subtotal, (subtotal * rawDiscount) / 100)
+        : Math.min(subtotal, rawDiscount);
+
+      const extraCharge = parseFloat(document.getElementById('extra-charge-input').value) || 0;
+      const taxableAmount = Math.max(0, subtotal - discountAmount + extraCharge);
+      const gstRate = parseFloat(document.getElementById('gst-rate-select').value) || 0;
+      const gstAmount = (taxableAmount * gstRate) / 100;
+      const grandTotal = taxableAmount + gstAmount;
+
+      return {
+        subtotal,
+        rawDiscount,
+        discountType,
+        discountAmount,
+        extraCharge,
+        gstRate,
+        gstAmount,
+        grandTotal
+      };
+    }
+
+    function updateTotals() {
+      const t = calculateBillTotals();
+      document.getElementById('cart-subtotal').textContent = `₹${t.subtotal.toFixed(2)}`;
+      document.getElementById('cart-discount-display').textContent = `- ₹${t.discountAmount.toFixed(2)}`;
+      document.getElementById('cart-gst-label').textContent = `GST (${t.gstRate}%)`;
+      document.getElementById('cart-gst-display').textContent = `₹${t.gstAmount.toFixed(2)}`;
+      document.getElementById('cart-grand-total').textContent = `₹${t.grandTotal.toFixed(2)}`;
+      updateMobileCartBadge();
+      refreshLiveReceiptPreview();
+    }
+
+    function updateMobileCartBadge() {
+      const countEl = document.getElementById('mobile-cart-count');
+      const totalEl = document.getElementById('mobile-cart-total');
+      const totalQty = currentCart.reduce((s, i) => s + Number(i.qty || 1), 0);
+      const t = calculateBillTotals();
+      if (countEl) countEl.textContent = String(totalQty);
+      if (totalEl) totalEl.textContent = `₹${t.grandTotal.toFixed(0)}`;
+    }
+
+    function toggleMobileCart(forceState) {
+      const panel = document.getElementById('cart-checkout-panel');
+      const backdrop = document.getElementById('mobile-cart-backdrop');
+      if (!panel || !backdrop) return;
+      const isClosed = panel.classList.contains('translate-y-full');
+      const shouldOpen = typeof forceState === 'boolean' ? forceState : isClosed;
+      if (shouldOpen) {
+        panel.classList.remove('translate-y-full');
+        backdrop.classList.remove('hidden');
+      } else {
+        panel.classList.add('translate-y-full');
+        backdrop.classList.add('hidden');
+      }
+    }
+
+    // -------------------------------------------------------------------
+    // 5. QUICK CUSTOM ITEM, CHECKOUT & MODALS
+    // -------------------------------------------------------------------
+    function openQuickCustomItemModal() {
+      document.getElementById('quick-custom-name').value = '';
+      document.getElementById('quick-custom-price').value = 50;
+      document.getElementById('quick-custom-qty').value = 1;
+      document.getElementById('custom-item-modal').classList.remove('hidden');
+    }
+
+    function confirmQuickCustomItem() {
+      const name = document.getElementById('quick-custom-name').value.trim() || 'Custom Item';
+      const price = Math.max(0, parseFloat(document.getElementById('quick-custom-price').value) || 0);
+      const qty = Math.max(1, parseInt(document.getElementById('quick-custom-qty').value, 10) || 1);
+
+      currentCart.push({
+        uid: 'custom_' + Date.now(),
+        id: 'custom',
+        name,
+        price,
+        qty,
+        note: '',
+        isCustom: true
+      });
+
+      closeModal('custom-item-modal');
+      renderCart();
+      showToast(`Added "${name}" to bill`);
+    }
+
+    function closeModal(id) {
+      const el = document.getElementById(id);
+      if (el) el.classList.add('hidden');
+    }
+
+    function buildCurrentOrderSnapshot() {
+      const totals = calculateBillTotals();
+      const customerInput = document.getElementById('customer-name-input')?.value.trim() || '';
+      const tableOrCustomer = currentOrderType === 'Dine-in'
+        ? `${currentOrderType} (${currentTable})`
+        : customerInput
+        ? `${currentOrderType} • ${customerInput}`
+        : currentOrderType;
+
+      return {
+        orderNumber: customOrderNumberOverride || String(orderCounter),
+        timestamp: new Date().toISOString(),
+        orderType: currentOrderType,
+        tableOrCustomer,
+        paymentMode: currentPaymentMode,
+        items: JSON.parse(JSON.stringify(currentCart)),
+        totals,
+        billNote: customBillNote
+      };
+    }
+
+    function previewCurrentBillModal() {
+      const snapshot = buildCurrentOrderSnapshot();
+      if (snapshot.items.length === 0) {
+        showToast('Add at least one item to preview the bill', 'error');
+        return;
+      }
+      const html = generateThermalReceiptHTML(snapshot);
+      document.getElementById('modal-receipt-container').innerHTML = html;
+      document.getElementById('printable-receipt-area').innerHTML = html;
+      document.getElementById('receipt-preview-modal').classList.remove('hidden');
+      lucide.createIcons();
+    }
+
+    async function completeOrderAndPrint() {
+      if (currentCart.length === 0) {
+        showToast('Cart is empty! Add items before checkout.', 'error');
+        return;
+      }
+
+      const completedOrder = buildCurrentOrderSnapshot();
+      orderHistory.unshift(completedOrder);
+      persistOrders();
+
+      if (!customOrderNumberOverride) {
+        orderCounter += 1;
+        localStorage.setItem(STORAGE_KEYS.COUNTER, String(orderCounter));
+      }
+      document.getElementById('current-order-number').textContent = orderCounter;
+
+      showToast(`Order #${completedOrder.orderNumber} completed (₹${completedOrder.totals.grandTotal.toFixed(2)})!`);
+
+      if (receiptConfig.cashDrawer) {
+        triggerCashDrawerPulse(true);
+      }
+
+      if (receiptConfig.autoPrint) {
+        await printReceiptNow(completedOrder);
+      } else {
+        const html = generateThermalReceiptHTML(completedOrder);
+        document.getElementById('modal-receipt-container').innerHTML = html;
+        document.getElementById('printable-receipt-area').innerHTML = html;
+        document.getElementById('receipt-preview-modal').classList.remove('hidden');
+        lucide.createIcons();
+      }
+
+      clearCart();
+      toggleMobileCart(false);
+      renderSalesReports();
+    }
+
+    // -------------------------------------------------------------------
+    // 6. BILL CUSTOMIZER, LOGO UPLOAD & DIRECT LINE-ITEM EDITOR
+    // -------------------------------------------------------------------
+    function openBillEditorForCurrentOrder() {
+      switchTab('bill-editor');
+      switchEditorSubTab('direct-bill');
+    }
+
+    function switchEditorSubTab(sub) {
+      const panelTpl = document.getElementById('editor-panel-template');
+      const panelDirect = document.getElementById('editor-panel-direct-bill');
+      const btnTpl = document.getElementById('subtab-template');
+      const btnDirect = document.getElementById('subtab-direct-bill');
+
+      if (sub === 'template') {
+        panelTpl.classList.remove('hidden');
+        panelDirect.classList.add('hidden');
+        btnTpl.className = 'px-3.5 py-2 rounded-lg text-xs font-bold bg-white dark:bg-slate-700 text-orange-600 shadow-sm';
+        btnDirect.className = 'px-3.5 py-2 rounded-lg text-xs font-bold text-slate-600 dark:text-slate-300';
+      } else {
+        panelTpl.classList.add('hidden');
+        panelDirect.classList.remove('hidden');
+        btnDirect.className = 'px-3.5 py-2 rounded-lg text-xs font-bold bg-white dark:bg-slate-700 text-orange-600 shadow-sm';
+        btnTpl.className = 'px-3.5 py-2 rounded-lg text-xs font-bold text-slate-600 dark:text-slate-300';
+        renderDirectBillRows();
+      }
+      refreshLiveReceiptPreview();
+    }
+
+    function populateReceiptConfigForm() {
+      const c = receiptConfig;
+      document.getElementById('cfg-show-logo').checked = !!c.showLogo;
+      document.getElementById('cfg-logo-size').value = c.logoSize || 90;
+      document.getElementById('logo-size-val').textContent = c.logoSize || 90;
+      document.getElementById('cfg-logo-align').value = c.logoAlign || 'center';
+      document.getElementById('cfg-logo-filter').value = c.logoFilter || 'grayscale(100%) contrast(140%)';
+
+      const thumb = document.getElementById('logo-thumb-preview');
+      const placeholder = document.getElementById('logo-placeholder-icon');
+      if (c.logoDataUrl) {
+        thumb.src = c.logoDataUrl;
+        thumb.classList.remove('hidden');
+        placeholder.classList.add('hidden');
+      } else {
+        thumb.classList.add('hidden');
+        placeholder.classList.remove('hidden');
+      }
+
+      document.getElementById('cfg-shop-name').value = c.shopName || '';
+      document.getElementById('cfg-tagline').value = c.tagline || '';
+      document.getElementById('cfg-address').value = c.address || '';
+      document.getElementById('cfg-phone').value = c.phone || '';
+      document.getElementById('cfg-tax-id').value = c.taxId || '';
+      document.getElementById('cfg-header-note').value = c.headerNote || '';
+      document.getElementById('cfg-cashier').value = c.cashier || '';
+      document.getElementById('cfg-upi-id').value = c.upiId || '';
+      document.getElementById('cfg-footer-msg').value = c.footerMsg || '';
+
+      document.getElementById('cfg-paper-width').value = c.paperWidth || '80mm';
+      document.getElementById('printer-paper-width').value = c.paperWidth || '80mm';
+      document.getElementById('cfg-font-size').value = c.fontSize || '12px';
+      document.getElementById('cfg-border-style').value = c.borderStyle || 'dashed';
+
+      document.getElementById('cfg-show-order-no').checked = c.showOrderNo !== false;
+      document.getElementById('cfg-show-datetime').checked = c.showDateTime !== false;
+      document.getElementById('cfg-show-order-type').checked = c.showOrderType !== false;
+      document.getElementById('cfg-show-cashier').checked = c.showCashier !== false;
+      document.getElementById('cfg-show-payment').checked = c.showPayment !== false;
+      document.getElementById('cfg-show-qr').checked = !!c.showQr;
+
+      document.getElementById('cfg-auto-print').checked = !!c.autoPrint;
+      document.getElementById('cfg-cash-drawer').checked = !!c.cashDrawer;
+    }
+
+    function saveReceiptConfig() {
+      receiptConfig.showLogo = document.getElementById('cfg-show-logo').checked;
+      receiptConfig.logoSize = parseInt(document.getElementById('cfg-logo-size').value, 10) || 90;
+      document.getElementById('logo-size-val').textContent = receiptConfig.logoSize;
+      receiptConfig.logoAlign = document.getElementById('cfg-logo-align').value;
+      receiptConfig.logoFilter = document.getElementById('cfg-logo-filter').value;
+
+      receiptConfig.shopName = document.getElementById('cfg-shop-name').value;
+      receiptConfig.tagline = document.getElementById('cfg-tagline').value;
+      receiptConfig.address = document.getElementById('cfg-address').value;
+      receiptConfig.phone = document.getElementById('cfg-phone').value;
+      receiptConfig.taxId = document.getElementById('cfg-tax-id').value;
+      receiptConfig.headerNote = document.getElementById('cfg-header-note').value;
+      receiptConfig.cashier = document.getElementById('cfg-cashier').value;
+      receiptConfig.upiId = document.getElementById('cfg-upi-id').value.trim();
+      receiptConfig.footerMsg = document.getElementById('cfg-footer-msg').value;
+
+      receiptConfig.paperWidth = document.getElementById('cfg-paper-width').value;
+      document.getElementById('printer-paper-width').value = receiptConfig.paperWidth;
+      receiptConfig.fontSize = document.getElementById('cfg-font-size').value;
+      receiptConfig.borderStyle = document.getElementById('cfg-border-style').value;
+
+      receiptConfig.showOrderNo = document.getElementById('cfg-show-order-no').checked;
+      receiptConfig.showDateTime = document.getElementById('cfg-show-datetime').checked;
+      receiptConfig.showOrderType = document.getElementById('cfg-show-order-type').checked;
+      receiptConfig.showCashier = document.getElementById('cfg-show-cashier').checked;
+      receiptConfig.showPayment = document.getElementById('cfg-show-payment').checked;
+      receiptConfig.showQr = document.getElementById('cfg-show-qr').checked;
+
+      persistConfig();
+      refreshLiveReceiptPreview();
+    }
+
+    function handleLogoUpload(event) {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = function (e) {
+        receiptConfig.logoDataUrl = e.target.result;
+        receiptConfig.showLogo = true;
+        persistConfig();
+        populateReceiptConfigForm();
+        refreshLiveReceiptPreview();
+        showToast('Shop logo uploaded & applied to receipt!');
+      };
+      reader.readAsDataURL(file);
+    }
+
+    function removeShopLogo() {
+      receiptConfig.logoDataUrl = '';
+      persistConfig();
+      populateReceiptConfigForm();
+      refreshLiveReceiptPreview();
+      showToast('Shop logo removed', 'info');
+    }
+
+    function resetReceiptDefaults() {
+      receiptConfig = { ...DEFAULT_RECEIPT_CONFIG };
+      persistConfig();
+      populateReceiptConfigForm();
+      refreshLiveReceiptPreview();
+      showToast('Receipt layout reset to defaults');
+    }
+
+    function renderDirectBillRows() {
+      document.getElementById('direct-bill-number').value = customOrderNumberOverride || String(orderCounter);
+      document.getElementById('direct-bill-table').value = currentTable;
+      document.getElementById('direct-bill-note').value = customBillNote;
+
+      const container = document.getElementById('direct-bill-rows');
+      if (currentCart.length === 0) {
+        container.innerHTML = `
+          <div class="p-6 text-center text-xs text-slate-400 border border-dashed border-slate-300 dark:border-slate-700 rounded-xl">
+            No items in current bill yet. Click <strong>+ Add Custom Bill Line</strong> above or add items from POS screen.
+          </div>
+        `;
+        return;
+      }
+
+      container.innerHTML = currentCart.map((item, index) => `
+        <div class="grid grid-cols-12 gap-2 items-center bg-slate-50 dark:bg-slate-800/70 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700">
+          <div class="col-span-5">
+            <label class="block text-[10px] text-slate-400">Item Name</label>
+            <input type="text" value="${item.name.replace(/"/g, '&quot;')}" oninput="editDirectBillItem(${index}, 'name', this.value)"
+              class="w-full px-2 py-1 rounded bg-white dark:bg-slate-900 text-xs font-bold border border-slate-200 dark:border-slate-700 outline-none" />
+          </div>
+          <div class="col-span-2">
+            <label class="block text-[10px] text-slate-400">Qty</label>
+            <input type="number" min="1" value="${item.qty}" oninput="editDirectBillItem(${index}, 'qty', this.value)"
+              class="w-full px-2 py-1 rounded bg-white dark:bg-slate-900 text-xs font-bold border border-slate-200 dark:border-slate-700 outline-none" />
+          </div>
+          <div class="col-span-3">
+            <label class="block text-[10px] text-slate-400">Unit Price (₹)</label>
+            <input type="number" min="0" step="1" value="${item.price}" oninput="editDirectBillItem(${index}, 'price', this.value)"
+              class="w-full px-2 py-1 rounded bg-white dark:bg-slate-900 text-xs font-bold border border-slate-200 dark:border-slate-700 outline-none" />
+          </div>
+          <div class="col-span-2 flex flex-col items-end justify-between">
+            <span class="text-[11px] font-extrabold text-orange-600">₹${(item.qty * item.price).toFixed(0)}</span>
+            <button onclick="removeDirectBillItem(${index})" class="text-rose-500 hover:text-rose-700 text-xs font-bold mt-1">Delete</button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function editDirectBillItem(index, field, val) {
+      if (!currentCart[index]) return;
+      if (field === 'name') currentCart[index].name = val;
+      if (field === 'qty') currentCart[index].qty = Math.max(1, parseInt(val, 10) || 1);
+      if (field === 'price') currentCart[index].price = Math.max(0, parseFloat(val) || 0);
+      renderCart();
+      refreshLiveReceiptPreview();
+    }
+
+    function removeDirectBillItem(index) {
+      currentCart.splice(index, 1);
+      renderCart();
+      renderDirectBillRows();
+      refreshLiveReceiptPreview();
+    }
+
+    function addBlankLineToBill() {
+      currentCart.push({
+        uid: 'edit_' + Date.now(),
+        id: 'custom',
+        name: 'Custom Item / Charge',
+        qty: 1,
+        price: 50,
+        note: '',
+        isCustom: true
+      });
+      renderCart();
+      renderDirectBillRows();
+      refreshLiveReceiptPreview();
+    }
+
+    function syncDirectBillMeta() {
+      customOrderNumberOverride = document.getElementById('direct-bill-number').value.trim();
+      const tblVal = document.getElementById('direct-bill-table').value.trim();
+      if (tblVal) currentTable = tblVal;
+      customBillNote = document.getElementById('direct-bill-note').value.trim();
+      refreshLiveReceiptPreview();
+    }
+
+    function refreshLiveReceiptPreview() {
+      const snapshot = buildCurrentOrderSnapshot();
+      if (snapshot.items.length === 0) {
+        snapshot.items = [
+          { name: 'Chicken Steamed Momos', qty: 2, price: 110, note: 'Extra spicy' },
+          { name: 'Beef Fried Momos', qty: 1, price: 130, note: '' },
+          { name: 'Fresh Lime Juice', qty: 2, price: 35, note: '' }
+        ];
+        snapshot.totals = {
+          subtotal: 420, discountAmount: 20, extraCharge: 0, gstRate: 0, gstAmount: 0, grandTotal: 400
+        };
+      }
+      const html = generateThermalReceiptHTML(snapshot);
+      const previewEl = document.getElementById('live-receipt-preview-wrapper');
+      if (previewEl) previewEl.innerHTML = html;
+      const printEl = document.getElementById('printable-receipt-area');
+      if (printEl) printEl.innerHTML = html;
+    }
+
+    function generateThermalReceiptHTML(order) {
+      const cfg = receiptConfig;
+      const widthClass = cfg.paperWidth === '58mm' ? 'receipt-58mm' : 'receipt-80mm';
+      const borderStyle = cfg.borderStyle || 'dashed';
+      const divider = `<div style="border-bottom: 1px ${borderStyle} #111827; margin: 6px 0;"></div>`;
+      const dateObj = new Date(order.timestamp || Date.now());
+      const dateStr = dateObj.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+      const timeStr = dateObj.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+
+      const logoBlock = (cfg.showLogo && cfg.logoDataUrl)
+        ? `<div style="text-align: ${cfg.logoAlign || 'center'}; margin-bottom: 6px;">
+             <img src="${cfg.logoDataUrl}" alt="Shop Logo" style="width: ${cfg.logoSize || 90}px; max-width: 100%; height: auto; display: inline-block; filter: ${cfg.logoFilter || 'none'};" />
+           </div>`
+        : '';
+
+      const qrBlock = (cfg.showQr && cfg.upiId)
+        ? `<div style="text-align:center; margin-top:8px;">
+             <div style="display:inline-block; padding:6px; border:1px solid #111; border-radius:6px;">
+               <img src="https://api.qrserver.com/v1/create-qr-code/?size=110x110&data=${encodeURIComponent(`upi://pay?pa=${cfg.upiId}&pn=${cfg.shopName}&am=${order.totals.grandTotal.toFixed(2)}&cu=INR`)}"
+                    onerror="this.style.display='none'" alt="UPI QR" style="width:96px; height:96px; display:block; margin:0 auto;" />
+             </div>
+             <div style="font-size:10px; margin-top:3px;">Scan to Pay via UPI (${cfg.upiId})</div>
+           </div>`
+        : '';
+
+      return `
+        <div class="receipt-paper ${widthClass} p-4 rounded-sm mx-auto select-text" style="font-size: ${cfg.fontSize || '12px'}; line-height: 1.38;">
+          ${logoBlock}
+          <div style="text-align: center;">
+            <div style="font-weight: 800; font-size: 1.22em; letter-spacing: 0.4px;">${escapeHTML(cfg.shopName)}</div>
+            ${cfg.tagline ? `<div style="font-size: 0.88em; margin-top: 1px;">${escapeHTML(cfg.tagline)}</div>` : ''}
+            ${cfg.address ? `<div style="font-size: 0.85em; margin-top: 2px;">${escapeHTML(cfg.address)}</div>` : ''}
+            ${cfg.phone ? `<div style="font-size: 0.85em;">Ph: ${escapeHTML(cfg.phone)}</div>` : ''}
+            ${cfg.taxId ? `<div style="font-size: 0.82em; font-weight: 600;">${escapeHTML(cfg.taxId)}</div>` : ''}
+            ${cfg.headerNote ? `<div style="font-size: 0.85em; font-weight: 700; margin-top: 4px;">${escapeHTML(cfg.headerNote)}</div>` : ''}
+          </div>
+
+          ${divider}
+
+          <div style="font-size: 0.88em;">
+            ${cfg.showOrderNo ? `<div style="display:flex; justify-content:space-between;"><span>Bill No: <strong>#${escapeHTML(order.orderNumber)}</strong></span><span>${cfg.showOrderType ? escapeHTML(order.tableOrCustomer) : ''}</span></div>` : ''}
+            ${cfg.showDateTime ? `<div style="display:flex; justify-content:space-between;"><span>Date: ${dateStr}</span><span>${timeStr}</span></div>` : ''}
+            ${(cfg.showCashier || cfg.showPayment) ? `<div style="display:flex; justify-content:space-between;"><span>${cfg.showCashier ? 'Staff: ' + escapeHTML(cfg.cashier) : ''}</span><span>${cfg.showPayment ? 'Pay: ' + escapeHTML(order.paymentMode) : ''}</span></div>` : ''}
+          </div>
+
+          ${divider}
+
+          <!-- Items Header -->
+          <div style="display:flex; justify-content:space-between; font-weight:700; font-size:0.88em; padding-bottom:3px;">
+            <span style="flex:1;">ITEM</span>
+            <span style="width:34px; text-align:center;">QTY</span>
+            <span style="width:58px; text-align:right;">AMT</span>
+          </div>
+
+          ${divider}
+
+          <!-- Line Items -->
+          <div style="space-y: 4px;">
+            ${order.items.map(item => `
+              <div style="margin-bottom: 4px;">
+                <div style="display:flex; justify-content:space-between; align-items:flex-start;">
+                  <span style="flex:1; padding-right:4px; font-weight:600;">${escapeHTML(item.name)}</span>
+                  <span style="width:34px; text-align:center;">${item.qty}</span>
+                  <span style="width:58px; text-align:right; font-weight:600;">${(item.qty * item.price).toFixed(2)}</span>
+                </div>
+                ${item.note ? `<div style="font-size:0.8em; color:#374151; padding-left:4px;">* ${escapeHTML(item.note)}</div>` : ''}
+              </div>
+            `).join('')}
+          </div>
+
+          ${divider}
+
+          <!-- Totals -->
+          <div style="font-size: 0.92em;">
+            <div style="display:flex; justify-content:space-between;">
+              <span>Subtotal:</span>
+              <span>₹${order.totals.subtotal.toFixed(2)}</span>
+            </div>
+            ${order.totals.discountAmount > 0 ? `
+              <div style="display:flex; justify-content:space-between;">
+                <span>Discount:</span>
+                <span>- ₹${order.totals.discountAmount.toFixed(2)}</span>
+              </div>` : ''}
+            ${order.totals.extraCharge > 0 ? `
+              <div style="display:flex; justify-content:space-between;">
+                <span>Packing / Extra:</span>
+                <span>₹${order.totals.extraCharge.toFixed(2)}</span>
+              </div>` : ''}
+            ${order.totals.gstAmount > 0 ? `
+              <div style="display:flex; justify-content:space-between;">
+                <span>GST (${order.totals.gstRate}%):</span>
+                <span>₹${order.totals.gstAmount.toFixed(2)}</span>
+              </div>` : ''}
+          </div>
+
+          ${divider}
+
+          <div style="display:flex; justify-content:space-between; font-weight:800; font-size:1.2em; padding: 2px 0;">
+            <span>TOTAL</span>
+            <span>₹${order.totals.grandTotal.toFixed(2)}</span>
+          </div>
+
+          ${order.billNote ? `<div style="font-size:0.85em; margin-top:4px; font-weight:600;">Note: ${escapeHTML(order.billNote)}</div>` : ''}
+
+          ${divider}
+
+          ${qrBlock}
+
+          <div style="text-align:center; font-size:0.85em; margin-top:6px; white-space:pre-line;">
+            ${escapeHTML(cfg.footerMsg || '')}
+          </div>
+        </div>
+      `;
+    }
+
+    function escapeHTML(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    // -------------------------------------------------------------------
+    // 7. PRINTER PAIRING & ESC/POS HARDWARE COMMANDS
+    // -------------------------------------------------------------------
+    async function pairBluetoothPrinter() {
+      if (!navigator.bluetooth) {
+        showToast('Web Bluetooth not supported on this browser. Use Chrome/Edge or System Print mode.', 'error');
+        return;
+      }
+      try {
+        showToast('Scanning for Bluetooth thermal printers...', 'info');
+        const device = await navigator.bluetooth.requestDevice({
+          acceptAllDevices: true,
+          optionalServices: [
+            '000018f0-0000-1000-8000-00805f9b34fb',
+            '49535343-fe7d-4ae5-8fa9-9fafd205e455',
+            'e7810a71-73ae-499d-8c15-faa9aef0c3f2'
+          ]
+        });
+        const server = await device.gatt.connect();
+        const services = await server.getPrimaryServices();
+        for (const service of services) {
+          const chars = await service.getCharacteristics();
+          for (const char of chars) {
+            if (char.properties.write || char.properties.writeWithoutResponse) {
+              btDevice = device;
+              btCharacteristic = char;
+              break;
+            }
+          }
+          if (btCharacteristic) break;
+        }
+
+        printerMode = 'bluetooth';
+        document.getElementById('bt-device-info').textContent = `Connected: ${device.name || 'BT Thermal Printer'}`;
+        document.getElementById('printer-connection-pill').textContent = `Active Mode: Bluetooth (${device.name || 'Printer'})`;
+        document.getElementById('printer-dot').className = 'w-2 h-2 rounded-full bg-emerald-500';
+        syncHeaderAndPaperCSS();
+        showToast(`Paired with ${device.name || 'Bluetooth Printer'}!`);
+      } catch (err) {
+        console.warn('Bluetooth pairing cancelled or failed:', err);
+        showToast('Bluetooth pairing cancelled or printer out of range.', 'error');
+      }
+    }
+
+    async function pairUSBPrinter() {
+      if (!navigator.serial && !navigator.usb) {
+        showToast('Web Serial/USB requires Chrome/Edge on Desktop or Android OTG.', 'error');
+        return;
+      }
+      try {
+        if (navigator.serial) {
+          const port = await navigator.serial.requestPort();
+          await port.open({ baudRate: 9600 });
+          usbPort = port;
+          printerMode = 'usb';
+          document.getElementById('usb-device-info').textContent = 'Connected: USB/Serial ESC/POS Port';
+          document.getElementById('printer-connection-pill').textContent = 'Active Mode: USB / Serial Thermal';
+          document.getElementById('printer-dot').className = 'w-2 h-2 rounded-full bg-emerald-500';
+          syncHeaderAndPaperCSS();
+          showToast('USB / Serial Thermal Printer connected!');
+        }
+      } catch (err) {
+        console.warn('USB pairing error:', err);
+        showToast('USB connection cancelled.', 'error');
+      }
+    }
+
+    function activateSystemPrintMode() {
+      printerMode = 'system';
+      document.getElementById('printer-connection-pill').textContent = 'Active Mode: System Print Driver';
+      document.getElementById('printer-dot').className = 'w-2 h-2 rounded-full bg-amber-500';
+      syncHeaderAndPaperCSS();
+      showToast('System Thermal Print mode activated');
+    }
+
+    function syncPrinterPaperWidth(width) {
+      receiptConfig.paperWidth = width;
+      document.getElementById('cfg-paper-width').value = width;
+      persistConfig();
+      refreshLiveReceiptPreview();
+      showToast(`Receipt roll width set to ${width}`);
+    }
+
+    function savePrinterPrefs() {
+      receiptConfig.autoPrint = document.getElementById('cfg-auto-print').checked;
+      receiptConfig.cashDrawer = document.getElementById('cfg-cash-drawer').checked;
+      persistConfig();
+      showToast('Printer preferences saved');
+    }
+
+    function buildEscPosPlainText(order) {
+      const lineLen = receiptConfig.paperWidth === '58mm' ? 32 : 42;
+      const sep = '-'.repeat(lineLen);
+      const lines = [
+        receiptConfig.shopName.toUpperCase(),
+        receiptConfig.tagline,
+        receiptConfig.address,
+        receiptConfig.phone ? `Ph: ${receiptConfig.phone}` : '',
+        receiptConfig.taxId,
+        sep,
+        `Bill #${order.orderNumber} | ${order.tableOrCustomer}`,
+        `Date: ${new Date(order.timestamp).toLocaleString('en-IN')}`,
+        `Pay: ${order.paymentMode}`,
+        sep,
+        ...order.items.map(i => `${i.name} x${i.qty}  Rs.${(i.qty * i.price).toFixed(2)}`),
+        sep,
+        `Subtotal: Rs.${order.totals.subtotal.toFixed(2)}`,
+        order.totals.discountAmount > 0 ? `Discount: -Rs.${order.totals.discountAmount.toFixed(2)}` : '',
+        order.totals.gstAmount > 0 ? `GST: Rs.${order.totals.gstAmount.toFixed(2)}` : '',
+        `GRAND TOTAL: Rs.${order.totals.grandTotal.toFixed(2)}`,
+        sep,
+        receiptConfig.footerMsg,
+        '\n\n\n'
+      ].filter(Boolean);
+      return lines.join('\n');
+    }
+
+    async function sendRawEscPosBytes(textPayload) {
+      const encoder = new TextEncoder();
+      const initCmd = new Uint8Array([0x1B, 0x40]); // ESC @ Initialize
+      const cutCmd = new Uint8Array([0x1D, 0x56, 0x41, 0x10]); // GS V A Full/Partial cut
+      const bodyBytes = encoder.encode(textPayload);
+
+      const fullPacket = new Uint8Array(initCmd.length + bodyBytes.length + cutCmd.length);
+      fullPacket.set(initCmd, 0);
+      fullPacket.set(bodyBytes, initCmd.length);
+      fullPacket.set(cutCmd, initCmd.length + bodyBytes.length);
+
+      if (printerMode === 'bluetooth' && btCharacteristic) {
+        // Send in 100-byte chunks for BLE MTU safety
+        for (let i = 0; i < fullPacket.length; i += 100) {
+          await btCharacteristic.writeValue(fullPacket.slice(i, i + 100));
+        }
+        return true;
+      }
+      if (printerMode === 'usb' && usbPort && usbPort.writable) {
+        const writer = usbPort.writable.getWriter();
+        await writer.write(fullPacket);
+        writer.releaseLock();
+        return true;
+      }
+      return false;
+    }
+
+    async function printReceiptNow(explicitOrder = null) {
+      const orderToPrint = explicitOrder || buildCurrentOrderSnapshot();
+      if (orderToPrint.items.length === 0) {
+        orderToPrint.items = [{ name: 'Chicken Steamed Momos (Sample)', qty: 1, price: 110, note: '' }];
+        orderToPrint.totals = { subtotal: 110, discountAmount: 0, extraCharge: 0, gstRate: 0, gstAmount: 0, grandTotal: 110 };
+      }
+
+      document.getElementById('printable-receipt-area').innerHTML = generateThermalReceiptHTML(orderToPrint);
+
+      if (printerMode === 'bluetooth' || printerMode === 'usb') {
+        try {
+          const sent = await sendRawEscPosBytes(buildEscPosPlainText(orderToPrint));
+          if (sent) {
+            showToast('Sent directly to Thermal Printer!');
+            return;
+          }
+        } catch (e) {
+          console.error('Direct ESC/POS failed, falling back to browser print:', e);
+        }
+      }
+
+      // Standard Browser / System Thermal Print
+      window.print();
+    }
+
+    function printTestReceipt() {
+      const sampleOrder = {
+        orderNumber: 'TEST-01',
+        timestamp: new Date().toISOString(),
+        orderType: 'Dine-in',
+        tableOrCustomer: 'Table 1',
+        paymentMode: 'UPI',
+        items: [
+          { name: 'Chicken Steamed Momos', qty: 2, price: 110, note: 'Extra spicy chutney' },
+          { name: 'Beef Fried Momos', qty: 1, price: 130, note: '' },
+          { name: 'Fresh Lime Juice', qty: 2, price: 35, note: '' }
+        ],
+        totals: { subtotal: 420, discountAmount: 20, extraCharge: 0, gstRate: 0, gstAmount: 0, grandTotal: 400 },
+        billNote: 'Test Print OK — Kalpetta POS'
+      };
+      printReceiptNow(sampleOrder);
+    }
+
+    async function triggerCashDrawerPulse(silent = false) {
+      // Standard ESC/POS Cash Drawer Kick: ESC p 0 25 250
+      const kickBytes = new Uint8Array([0x1B, 0x70, 0x00, 0x19, 0xFA]);
+      try {
+        if (printerMode === 'bluetooth' && btCharacteristic) {
+          await btCharacteristic.writeValue(kickBytes);
+          if (!silent) showToast('Cash drawer pulse sent via Bluetooth!');
+          return;
+        }
+        if (printerMode === 'usb' && usbPort && usbPort.writable) {
+          const writer = usbPort.writable.getWriter();
+          await writer.write(kickBytes);
+          writer.releaseLock();
+          if (!silent) showToast('Cash drawer pulse sent via USB!');
+          return;
+        }
+      } catch (e) {
+        console.warn(e);
+      }
+      if (!silent) showToast('Cash drawer pulse queued (requires connected ESC/POS printer)', 'info');
+    }
+
+    function downloadReceiptAsText() {
+      const order = buildCurrentOrderSnapshot();
+      const txt = buildEscPosPlainText(order);
+      const blob = new Blob([txt], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `Bill_${order.orderNumber}.txt`;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    // -------------------------------------------------------------------
+    // 8. MENU MANAGER
+    // -------------------------------------------------------------------
+    function renderMenuManagerTable() {
+      document.getElementById('menu-count-badge').textContent = menuItems.length;
+      const tbody = document.getElementById('menu-manager-tbody');
+      tbody.innerHTML = menuItems.map(item => `
+        <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+          <td class="py-3 px-4 font-bold">${item.emoji || '🥟'} ${escapeHTML(item.name)}</td>
+          <td class="py-3 px-4"><span class="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-semibold">${escapeHTML(item.category)}</span></td>
+          <td class="py-3 px-4 font-extrabold text-orange-600">₹${item.price}</td>
+          <td class="py-3 px-4 text-right space-x-2">
+            <button onclick="editMenuItem('${item.id}')" class="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-orange-100 text-xs font-bold">Edit</button>
+            <button onclick="deleteMenuItem('${item.id}')" class="px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/50 text-rose-600 text-xs font-bold">Delete</button>
+          </td>
+        </tr>
+      `).join('');
+    }
+
+    function saveMenuItemForm(e) {
+      e.preventDefault();
+      const editId = document.getElementById('edit-item-id').value;
+      const name = document.getElementById('item-name-input').value.trim();
+      const category = document.getElementById('item-cat-input').value.trim() || 'Momos';
+      const price = parseFloat(document.getElementById('item-price-input').value);
+
+      if (!name || isNaN(price)) return;
+
+      const emoji = category.toLowerCase().includes('drink') ? '🥤'
+        : category.toLowerCase().includes('bite') ? '🍟' : '🥟';
+
+      if (editId) {
+        const idx = menuItems.findIndex(m => m.id === editId);
+        if (idx !== -1) {
+          menuItems[idx] = { ...menuItems[idx], name, category, price, emoji };
+          showToast(`Updated "${name}"`);
+        }
+      } else {
+        menuItems.push({
+          id: 'item_' + Date.now(),
+          name,
+          category,
+          price,
+          emoji
+        });
+        showToast(`Added "${name}" to menu`);
+      }
+
+      persistMenu();
+      resetMenuForm();
+      renderMenuManagerTable();
+      renderCategoryTabs();
+      renderMenuGrid();
+    }
+
+    function editMenuItem(id) {
+      const item = menuItems.find(m => m.id === id);
+      if (!item) return;
+      document.getElementById('edit-item-id').value = item.id;
+      document.getElementById('item-name-input').value = item.name;
+      document.getElementById('item-cat-input').value = item.category;
+      document.getElementById('item-price-input').value = item.price;
+      document.getElementById('menu-form-title').textContent = `Edit Menu Item: ${item.name}`;
+      document.getElementById('cancel-edit-item-btn').classList.remove('hidden');
+    }
+
+    function resetMenuForm() {
+      document.getElementById('edit-item-id').value = '';
+      document.getElementById('item-name-input').value = '';
+      document.getElementById('item-cat-input').value = '';
+      document.getElementById('item-price-input').value = '';
+      document.getElementById('menu-form-title').textContent = 'Add New Menu Item';
+      document.getElementById('cancel-edit-item-btn').classList.add('hidden');
+    }
+
+    function deleteMenuItem(id) {
+      menuItems = menuItems.filter(m => m.id !== id);
+      persistMenu();
+      renderMenuManagerTable();
+      renderCategoryTabs();
+      renderMenuGrid();
+      showToast('Item removed from menu', 'info');
+    }
+
+    function resetDefaultMenu() {
+      menuItems = [...DEFAULT_MENU];
+      persistMenu();
+      renderMenuManagerTable();
+      renderCategoryTabs();
+      renderMenuGrid();
+      showToast('Default Kalpetta Momos menu restored');
+    }
+
+    // -------------------------------------------------------------------
+    // 9. SALES REPORTS, ORDER HISTORY & CSV EXPORT
+    // -------------------------------------------------------------------
+    function renderSalesReports() {
+      const todaySalesEl = document.getElementById('kpi-today-sales');
+      if (!todaySalesEl) return;
+
+      const todayStr = new Date().toDateString();
+      let todaySales = 0;
+      let todayOrdersCount = 0;
+      let cashTotal = 0;
+      let digitalTotal = 0;
+      let allTimeSales = 0;
+      const itemCounts = {};
+
+      orderHistory.forEach(order => {
+        if (order.voided) return;
+        const total = Number(order.totals?.grandTotal || 0);
+        allTimeSales += total;
+
+        const isToday = new Date(order.timestamp).toDateString() === todayStr;
+        if (isToday) {
+          todaySales += total;
+          todayOrdersCount += 1;
+          if (order.paymentMode === 'Cash') cashTotal += total;
+          else digitalTotal += total;
+        }
+
+        (order.items || []).forEach(it => {
+          itemCounts[it.name] = (itemCounts[it.name] || 0) + Number(it.qty || 1);
+        });
+      });
+
+      todaySalesEl.textContent = `₹${todaySales.toFixed(2)}`;
+      document.getElementById('kpi-today-orders').textContent = `${todayOrdersCount} completed orders`;
+      document.getElementById('kpi-cash-total').textContent = `₹${cashTotal.toFixed(0)}`;
+      document.getElementById('kpi-digital-total').textContent = `₹${digitalTotal.toFixed(0)}`;
+      document.getElementById('kpi-alltime-sales').textContent = `₹${allTimeSales.toFixed(2)}`;
+      document.getElementById('kpi-alltime-orders').textContent = `${orderHistory.filter(o => !o.voided).length} total bills`;
+
+      const sortedItems = Object.entries(itemCounts).sort((a, b) => b[1] - a[1]);
+      if (sortedItems.length > 0) {
+        document.getElementById('kpi-top-item').textContent = sortedItems[0][0];
+        document.getElementById('kpi-top-item-qty').textContent = `${sortedItems[0][1]} plates sold`;
+      }
+
+      const tbody = document.getElementById('sales-history-tbody');
+      if (orderHistory.length === 0) {
+        tbody.innerHTML = `
+          <tr>
+            <td colspan="7" class="py-10 text-center text-slate-400">No orders recorded yet. Complete a checkout on the POS screen!</td>
+          </tr>
+        `;
+        return;
+      }
+
+      tbody.innerHTML = orderHistory.map((order, idx) => {
+        const dt = new Date(order.timestamp).toLocaleString('en-IN', {
+          day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit'
+        });
+        const itemsSummary = order.items.map(i => `${i.name} (${i.qty})`).join(', ');
+        return `
+          <tr class="${order.voided ? 'opacity-50 line-through bg-rose-50/30 dark:bg-rose-950/10' : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'}">
+            <td class="py-3 px-4 font-mono font-bold">#${escapeHTML(order.orderNumber)}</td>
+            <td class="py-3 px-4 text-slate-500 whitespace-nowrap">${dt}</td>
+            <td class="py-3 px-4 font-semibold">${escapeHTML(order.tableOrCustomer)}</td>
+            <td class="py-3 px-4 max-w-xs truncate" title="${escapeHTML(itemsSummary)}">${escapeHTML(itemsSummary)}</td>
+            <td class="py-3 px-4"><span class="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-bold text-xs">${escapeHTML(order.paymentMode)}</span></td>
+            <td class="py-3 px-4 font-extrabold text-orange-600">₹${Number(order.totals.grandTotal).toFixed(2)}</td>
+            <td class="py-3 px-4 text-right whitespace-nowrap space-x-1.5">
+              <button onclick="reprintPastOrder(${idx})" class="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-orange-100 text-xs font-bold">Reprint</button>
+              <button onclick="loadPastOrderToEdit(${idx})" class="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/50 text-blue-600 text-xs font-bold">Edit</button>
+              ${!order.voided ? `<button onclick="voidPastOrder(${idx})" class="px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/50 text-rose-600 text-xs font-bold">Void</button>` : ''}
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function reprintPastOrder(index) {
+      const order = orderHistory[index];
+      if (!order) return;
+      const html = generateThermalReceiptHTML(order);
+      document.getElementById('modal-receipt-container').innerHTML = html;
+      document.getElementById('printable-receipt-area').innerHTML = html;
+      document.getElementById('receipt-preview-modal').classList.remove('hidden');
+      lucide.createIcons();
+    }
+
+    function loadPastOrderToEdit(index) {
+      const order = orderHistory[index];
+      if (!order) return;
+      currentCart = JSON.parse(JSON.stringify(order.items));
+      customOrderNumberOverride = order.orderNumber;
+      customBillNote = order.billNote || '';
+      renderCart();
+      openBillEditorForCurrentOrder();
+      showToast(`Loaded Bill #${order.orderNumber} into Bill Editor`);
+    }
+
+    function voidPastOrder(index) {
+      if (!orderHistory[index]) return;
+      orderHistory[index].voided = true;
+      persistOrders();
+      renderSalesReports();
+      showToast(`Bill #${orderHistory[index].orderNumber} marked as Void`, 'info');
+    }
+
+    function exportSalesCSV() {
+      if (orderHistory.length === 0) {
+        showToast('No sales records to export yet', 'error');
+        return;
+      }
+      const headers = ['Order Number', 'Date Time', 'Order Type / Table', 'Payment Mode', 'Subtotal', 'Discount', 'GST', 'Grand Total', 'Status', 'Items'];
+      const rows = orderHistory.map(o => [
+        `"${o.orderNumber}"`,
+        `"${new Date(o.timestamp).toLocaleString('en-IN')}"`,
+        `"${o.tableOrCustomer}"`,
+        `"${o.paymentMode}"`,
+        o.totals.subtotal.toFixed(2),
+        o.totals.discountAmount.toFixed(2),
+        o.totals.gstAmount.toFixed(2),
+        o.totals.grandTotal.toFixed(2),
+        o.voided ? 'VOID' : 'COMPLETED',
+        `"${o.items.map(i => `${i.name} x${i.qty}`).join('; ')}"`
+      ]);
+      const csvContent = [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
+      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `Kalpetta_Momos_Sales_${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('Sales report exported to CSV!');
+    }
+  </script>
+</body>
+</html>
